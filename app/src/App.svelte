@@ -74,8 +74,8 @@
     min-height: 0;
   }
 
-  .list,
-  .reader {
+  .pane.list,
+  .pane.reader {
     border-left: 1px solid var(--border);
     background: var(--surface);
   }
@@ -92,7 +92,8 @@
       grid-template-columns: 1fr;
     }
 
-    .pane {
+    .pane.list,
+    .pane.reader {
       border: 0;
     }
 

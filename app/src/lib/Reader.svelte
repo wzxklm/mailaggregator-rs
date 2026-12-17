@@ -71,6 +71,7 @@
       </button>
       {#if message}
         {@const { id, isRead, isFlagged } = message}
+        <div class="replies">
         <button type="button" class="plain" title={t('message.reply')} aria-label={t('message.reply')} onclick={() => app.reply(id, 'reply')}>
           <Reply size={17} /><span class="label">{t('message.reply')}</span>
         </button>
@@ -80,6 +81,7 @@
         <button type="button" class="plain" title={t('message.forward')} aria-label={t('message.forward')} onclick={() => app.reply(id, 'forward')}>
           <Forward size={17} /><span class="label">{t('message.forward')}</span>
         </button>
+        </div>
         <span class="grow"></span>
         <button type="button" class="icon" title={t('ai.translate')} aria-label={t('ai.translate')} onclick={() => ask('translate')}>
           <Languages size={17} />
@@ -125,7 +127,7 @@
     {:else}
       <header>
         <h2>{message.subject || t('list.noSubject')}</h2>
-        <div class="row">
+        <div class="row sender">
           <span class="grow from">{people([message.from])}</span>
           <time class="small muted">{fullDate(message.date, currentLocale())}</time>
         </div>
@@ -207,7 +209,12 @@
     border-bottom: 1px solid var(--border);
   }
 
-  .toolbar .plain {
+  .replies {
+    display: flex;
+    gap: 2px;
+  }
+
+  .replies .plain {
     padding: 4px 10px;
   }
 
@@ -295,9 +302,38 @@
     }
   }
 
-  @media (max-width: 1080px) {
+  @media (min-width: 761px) and (max-width: 1080px) {
     .label {
       display: none;
+    }
+  }
+
+  /* 手机上一行放不下全部按钮，把回复和转发移到底部。 */
+  @media (max-width: 760px) {
+    article {
+      position: relative;
+    }
+
+    .replies {
+      position: absolute;
+      inset: auto 0 0;
+      justify-content: space-around;
+      padding: 6px 4px calc(6px + env(safe-area-inset-bottom));
+      border-top: 1px solid var(--border);
+      background: var(--surface);
+    }
+
+    .body {
+      margin-bottom: 49px;
+    }
+
+    .sender {
+      flex-wrap: wrap;
+      gap: 0 10px;
+    }
+
+    .from {
+      flex-basis: 100%;
     }
   }
 </style>

@@ -345,3 +345,18 @@ test('turns on real-time delivery on a phone', async ({ page }) => {
   // 启动时一次，开启时一次。
   expect(await calls(page, 'request_notifications')).toHaveLength(2)
 })
+
+test('fits every reader button on a small phone', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 640 })
+  await open(page, { mobile: true })
+  await row(page, 'Subject 1-0').getByText('Subject 1-0').click()
+  await expect(reader(page).locator('iframe')).toBeVisible()
+  for (const button of await reader(page).getByRole('button').all()) {
+    await expect(button).toBeInViewport({ ratio: 1 })
+    await button.click({ trial: true })
+  }
+  // 各层容器都不能在屏幕边缘留下分隔线。
+  for (const layer of [page.locator('main'), reader(page).locator('..')]) {
+    await expect(layer).toHaveCSS('border-left-width', '0px')
+  }
+})
