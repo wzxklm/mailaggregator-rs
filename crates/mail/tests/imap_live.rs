@@ -16,6 +16,10 @@ use ma_mail::{
 };
 use ma_net::{Dialer, Endpoint, Security, client_config_with_roots};
 use rustls::RootCertStore;
+use tokio::sync::Mutex;
+
+/// 这些测试共用邮箱。投递新邮件会打断另一个测试的 IDLE，因此依次运行。
+static MAILBOX: Mutex<()> = Mutex::const_new(());
 
 async fn connect(variable: &str, wrong_password: bool) -> Result<ImapSession, ImapError> {
     let value = std::env::var(variable).unwrap_or_else(|_| panic!("需要设置 {variable}"));
@@ -68,6 +72,7 @@ async fn basic_session(variable: &str) {
 #[tokio::test]
 #[ignore = "需要 GreenMail"]
 async fn greenmail() {
+    let _guard = MAILBOX.lock().await;
     basic_session("MA_TEST_GREENMAIL").await;
 }
 
@@ -75,6 +80,7 @@ async fn greenmail() {
 #[tokio::test]
 #[ignore = "需要 Dovecot"]
 async fn dovecot() {
+    let _guard = MAILBOX.lock().await;
     basic_session("MA_TEST_DOVECOT").await;
     let mut session = connect("MA_TEST_DOVECOT", false).await.unwrap();
     assert!(session.supports_condstore());
@@ -178,6 +184,7 @@ async fn read_back(session: &mut ImapSession, subject: &str) -> u32 {
 #[tokio::test]
 #[ignore = "需要 GreenMail"]
 async fn send_and_receive() {
+    let _guard = MAILBOX.lock().await;
     let value = std::env::var("MA_TEST_GREENMAIL_SMTP").unwrap();
     let parts: Vec<&str> = value.split(':').collect();
     let endpoint = Endpoint {
@@ -206,6 +213,7 @@ async fn send_and_receive() {
 #[tokio::test]
 #[ignore = "需要 Dovecot"]
 async fn mailbox_operations() {
+    let _guard = MAILBOX.lock().await;
     let mut session = connect("MA_TEST_DOVECOT", false).await.unwrap();
     let mail = sample("操作测试").compose();
     let wire = String::from_utf8(mail.wire.clone()).unwrap();
