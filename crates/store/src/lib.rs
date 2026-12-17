@@ -3,13 +3,20 @@
 pub mod accounts;
 pub mod credentials;
 mod db;
+pub mod folders;
 mod keystore;
+pub mod messages;
+pub mod settings;
 mod vault;
 
 pub use accounts::{Account, AccountSettings, AuthKind};
 pub use credentials::CredentialField;
 pub use db::{Db, StoreError};
+pub use folders::{Cursor, FolderInfo};
 pub use keystore::{KeyStore, KeyStoreError, MemoryKeyStore};
+pub use messages::{
+    AttachmentInfo, Body, MessageDetail, MessageInfo, MessageQuery, NewMessage, Scope,
+};
 pub use vault::{Protection, SealContext, Vault, VaultError, VaultMeta};
 
 #[cfg(not(target_os = "android"))]

@@ -5,7 +5,7 @@ members = ["crates/*", "app/src-tauri"]
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.92"
+rust-version = "1.98"
 license-file = "LICENSE"
 publish = false
 
@@ -29,6 +29,14 @@ rand = "0.9"
 sha2 = "0.10"
 url = "2"
 reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "socks", "http2"] }
+mail-parser = { version = "1.0.6", features = ["full_encoding"] }
+mail-builder = "2.0.2"
+mail-send = { version = "0.7", default-features = false, features = ["aws_lc_rs", "tls12"] }
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+smtp-proto = "0.2"
+ammonia = "4.2.6"
+encoding_rs = "0.8"
+linkify = "0.12"
 tempfile = "3"
 rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "pem"] }
 

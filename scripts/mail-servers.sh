@@ -104,5 +104,7 @@ CONF
 fi
 
 wait_for 3143
+wait_for 3025
 export MA_TEST_GREENMAIL=127.0.0.1:3143:test:secret
+export MA_TEST_GREENMAIL_SMTP=127.0.0.1:3025:test:secret
 "$@"

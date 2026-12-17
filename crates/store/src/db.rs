@@ -25,6 +25,8 @@ pub enum StoreError {
     Closed,
     #[error(transparent)]
     Vault(#[from] VaultError),
+    #[error("无法保存该值")]
+    InvalidValue,
     #[error("记录不存在")]
     NotFound,
     #[error("该邮箱已经添加过")]

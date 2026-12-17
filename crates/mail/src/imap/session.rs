@@ -18,7 +18,12 @@ use io_imap::{
 use ma_net::{Dialer, Endpoint, Security};
 use zeroize::Zeroizing;
 
-use super::{Folder, IdleOutcome, IdleStop, ImapError, driver::Connection, folder::parse_listing};
+use crate::quirks;
+
+use super::{
+    FolderList, FolderRole, IdleOutcome, IdleStop, ImapError, driver::Connection,
+    folder::parse_listing,
+};
 
 const STALL_TIMEOUT: Duration = Duration::from_secs(60);
 
@@ -56,12 +61,8 @@ impl ImapConfig {
         }
     }
 
-    /// 网易系邮箱要求客户端表明身份，否则打开邮箱时报 "Unsafe Login"。
     fn requires_id(&self) -> bool {
-        let host = self.endpoint.host.to_ascii_lowercase();
-        ["163.com", "126.com", "yeah.net", "188.com"]
-            .iter()
-            .any(|domain| host == *domain || host.ends_with(&format!(".{domain}")))
+        quirks::requires_client_id(&self.endpoint.host)
     }
 }
 
@@ -137,13 +138,19 @@ impl ImapSession {
             || self.capabilities.contains(&Capability::QResync)
     }
 
-    pub async fn folders(&mut self) -> Result<Vec<Folder>, ImapError> {
+    pub async fn folders(&mut self) -> Result<FolderList, ImapError> {
         let reference = Mailbox::try_from(String::new()).map_err(|_| ImapError::InvalidMailbox)?;
         let pattern = ListMailbox::try_from("*").map_err(|_| ImapError::InvalidMailbox)?;
         let output = self
             .command(async |c| c.list(reference, pattern).await)
             .await?;
-        Ok(parse_listing(output.data))
+        let folders = parse_listing(output.data);
+        // 每个邮箱都有收件箱，没有就说明结果不可信。
+        let has_inbox = folders.iter().any(|f| f.role == Some(FolderRole::Inbox));
+        Ok(FolderList {
+            complete: output.skipped.is_empty() && has_inbox,
+            folders,
+        })
     }
 
     pub async fn select(&mut self, path: &str) -> Result<Selected, ImapError> {
@@ -158,7 +165,8 @@ impl ImapSession {
             .await?
             .data;
         Ok(Selected {
-            exists: data.exists.unwrap_or(0),
+            // 缺少邮件数时不能当成 0，否则会被理解为文件夹已清空。
+            exists: data.exists.ok_or(ImapError::Incomplete)?,
             uid_validity: data.uid_validity.map(Into::into),
             uid_next: data.uid_next.map(Into::into),
             highest_modseq: data.highest_mod_seq,
@@ -269,7 +277,11 @@ impl ImapSession {
         result.map_err(ImapError::from_auth)
     }
 
-    async fn command<T>(
+    pub(super) fn has_capability(&self, capability: &Capability<'static>) -> bool {
+        self.capabilities.contains(capability)
+    }
+
+    pub(super) async fn command<T>(
         &mut self,
         f: impl AsyncFnOnce(&mut Connection) -> Result<T, ImapClientError>,
     ) -> Result<T, ImapError> {

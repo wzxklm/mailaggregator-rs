@@ -3,7 +3,8 @@
 use std::{sync::Arc, time::Duration};
 
 use ma_mail::imap::{
-    Credentials, FolderRole, IdleOutcome, IdleStop, ImapConfig, ImapError, ImapSession,
+    Credentials, Flag, FolderRole, IdleOutcome, IdleStop, ImapConfig, ImapError, ImapSession,
+    Removal,
 };
 use ma_net::{Dialer, Endpoint, Security, client_config_with_roots};
 use rustls::{RootCertStore, ServerConfig, pki_types::PrivateKeyDer};
@@ -377,4 +378,114 @@ async fn starttls_upgrades_before_sending_credentials() {
         .unwrap();
     assert!(session.supports_idle());
     server.await.unwrap();
+}
+
+#[tokio::test]
+async fn unconnected_outlook_mailbox_does_not_ask_for_login_again() {
+    let steps = vec![
+        Expect(
+            "AUTHENTICATE XOAUTH2 ",
+            "{tag} OK AUTHENTICATE completed.\r\n",
+        ),
+        Expect(
+            "CAPABILITY",
+            "{tag} BAD User is authenticated but not connected.\r\n",
+        ),
+    ];
+    let (port, _) = serve(greeting("IMAP4rev1 SASL-IR AUTH=XOAUTH2"), steps).await;
+    let token = Credentials::Token("valid".to_owned().into());
+    let err = failure(connect_as(port, Security::Plain, token).await);
+    assert!(matches!(err, ImapError::MailboxUnavailable(_)), "{err:?}");
+    assert!(err.is_transient());
+}
+
+#[tokio::test]
+async fn empty_search_for_a_nonempty_folder_is_an_error() {
+    let steps = vec![
+        login(),
+        Expect("UID SEARCH UID 5:*", "* SEARCH\r\n{tag} OK done\r\n"),
+        Expect("UID SEARCH ALL", "* SEARCH\r\n{tag} OK done\r\n"),
+        // 不遵守规则、但能查询全部的服务器。
+        Expect("UID SEARCH UID 5:*", "* SEARCH\r\n{tag} OK done\r\n"),
+        Expect("UID SEARCH ALL", "* SEARCH 2 3\r\n{tag} OK done\r\n"),
+        // 文件夹确实为空。
+        Expect("UID SEARCH UID 5:*", "* SEARCH\r\n{tag} OK done\r\n"),
+    ];
+    let (port, _) = serve(greeting(LOGIN_CAPS), steps).await;
+    let mut session = connect(port).await.unwrap();
+    assert!(matches!(
+        session.uids_from(5, 10).await,
+        Err(ImapError::Incomplete)
+    ));
+    assert!(session.uids_from(5, 10).await.unwrap().is_empty());
+    assert!(session.uids_from(5, 0).await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn permanent_delete_spares_other_marked_mail() {
+    let steps = vec![
+        login(),
+        Expect("UID STORE 4 +FLAGS", "{tag} OK done\r\n"),
+        Expect("UID SEARCH DELETED", "* SEARCH 2 4\r\n{tag} OK done\r\n"),
+        // 没有其他已标记的邮件时才可以整体清除。
+        Expect("UID STORE 4 +FLAGS", "{tag} OK done\r\n"),
+        Expect("UID SEARCH DELETED", "* SEARCH 4\r\n{tag} OK done\r\n"),
+        Expect("EXPUNGE", "* 1 EXPUNGE\r\n{tag} OK done\r\n"),
+    ];
+    let (port, seen) = serve(greeting(LOGIN_CAPS), steps).await;
+    let mut session = connect(port).await.unwrap();
+    assert_eq!(
+        session.delete_permanently(&[4]).await.unwrap(),
+        Removal::MarkedOnly
+    );
+    assert_eq!(
+        session.delete_permanently(&[4]).await.unwrap(),
+        Removal::Expunged
+    );
+    seen.await.unwrap();
+}
+
+#[tokio::test]
+async fn failed_copy_never_deletes_the_original() {
+    let steps = vec![
+        login(),
+        Expect("UID COPY 4 ", "{tag} NO [OVERQUOTA] full\r\n"),
+        Expect("UID STORE 4 +FLAGS", "{tag} OK done\r\n"),
+    ];
+    let (port, _) = serve(greeting(LOGIN_CAPS), steps).await;
+    let mut session = connect(port).await.unwrap();
+    assert!(matches!(
+        session.move_to(&[4], "Trash").await,
+        Err(ImapError::Rejected(_))
+    ));
+    // 下一条命令就是 STORE，说明移动失败后没有发送删除。
+    session.set_flag(&[4], Flag::Seen, true).await.unwrap();
+}
+
+#[tokio::test]
+async fn malformed_structure_does_not_hide_the_message() {
+    let header = "Subject: hi\r\nFrom: a@example.com\r\n\r\n";
+    let good = format!(
+        "* 1 FETCH (UID 7 FLAGS (\\Seen) INTERNALDATE \"1-Dec-2026 10:00:00 +0800\" \
+         RFC822.SIZE 10 BODY[HEADER.FIELDS (SUBJECT FROM)] {{{}}}\r\n{header} \
+         BODYSTRUCTURE (garbage((\"x\")))\r\n{{tag}} OK done\r\n",
+        header.len()
+    );
+    let again = format!(
+        "* 1 FETCH (UID 7 FLAGS (\\Seen) BODY[HEADER.FIELDS (SUBJECT FROM)] \
+         {{{}}}\r\n{header})\r\n{{tag}} OK done\r\n",
+        header.len()
+    );
+    let steps = vec![
+        login(),
+        Expect("UID FETCH 7 ", Box::leak(good.into_boxed_str())),
+        Expect("UID FETCH 7 ", Box::leak(again.into_boxed_str())),
+    ];
+    let (port, _) = serve(greeting(LOGIN_CAPS), steps).await;
+    let mut session = connect(port).await.unwrap();
+    let summaries = session.summaries(&[7]).await.unwrap();
+    assert_eq!(summaries.len(), 1);
+    assert_eq!(summaries[0].headers.subject, "hi");
+    assert!(summaries[0].flags.seen);
+    assert!(summaries[0].structure.is_none());
 }

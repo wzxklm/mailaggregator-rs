@@ -1,7 +1,10 @@
+use serde::{Deserialize, Serialize};
+
 use io_imap::{rfc3501::list::ImapMailboxListing, types::mailbox::Mailbox};
 
 /// 文件夹用途。来自服务器的 SPECIAL-USE 标记，没有标记时按名称推断。
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum FolderRole {
     Inbox,
     Sent,
@@ -11,6 +14,42 @@ pub enum FolderRole {
     Archive,
     All,
     Flagged,
+}
+
+impl FolderRole {
+    const NAMES: [(Self, &str); 8] = [
+        (Self::Inbox, "inbox"),
+        (Self::Sent, "sent"),
+        (Self::Drafts, "drafts"),
+        (Self::Trash, "trash"),
+        (Self::Junk, "junk"),
+        (Self::Archive, "archive"),
+        (Self::All, "all"),
+        (Self::Flagged, "flagged"),
+    ];
+
+    /// 存入数据库的名称。
+    pub fn as_str(self) -> &'static str {
+        Self::NAMES
+            .iter()
+            .find(|(role, _)| *role == self)
+            .map_or("", |(_, name)| name)
+    }
+
+    pub fn parse(name: &str) -> Option<Self> {
+        Self::NAMES
+            .iter()
+            .find(|(_, known)| *known == name)
+            .map(|(role, _)| *role)
+    }
+}
+
+/// 一次查询得到的全部文件夹。
+#[derive(Clone, Debug, Default)]
+pub struct FolderList {
+    pub folders: Vec<Folder>,
+    /// 为 `false` 时有文件夹没能解析，不能据此删除本地文件夹。
+    pub complete: bool,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]

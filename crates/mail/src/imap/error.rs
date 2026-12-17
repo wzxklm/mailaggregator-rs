@@ -23,11 +23,22 @@ pub enum ImapError {
     /// 服务器明确拒绝了用户名、密码或令牌。
     #[error("登录被拒绝：{0}")]
     AuthRejected(String),
+    /// 凭据有效，但服务商没有接通该邮箱（Outlook 的已知故障，或账号未开启 IMAP）。
+    /// 重新登录没有用，只能稍后重试或到网页端检查设置。
+    #[error(
+        "登录成功，但该邮箱的 IMAP 未开启或暂时不可用（Outlook 可在网页版“设置 → 邮件 → 转发和 IMAP”中开启）：{0}"
+    )]
+    MailboxUnavailable(String),
     #[error("服务器不支持可用的登录方式")]
     NoAuthMechanism,
     /// 服务器对命令回答 NO 或 BAD，连接仍可继续使用。
     #[error("服务器拒绝了请求：{0}")]
     Rejected(String),
+    /// 命令成功但结果缺失或无法解读，不能据此判断邮件是否存在。
+    #[error("服务器返回的数据不完整")]
+    Incomplete,
+    #[error("邮件已不在服务器上")]
+    NotFound,
     #[error("文件夹名称无效")]
     InvalidMailbox,
     /// 服务器的响应无法解析，连接不能再使用。
@@ -40,7 +51,12 @@ impl ImapError {
     pub fn is_transient(&self) -> bool {
         matches!(
             self,
-            Self::Dial(_) | Self::Disconnected(_) | Self::Timeout | Self::Protocol(_)
+            Self::Dial(_)
+                | Self::Disconnected(_)
+                | Self::Timeout
+                | Self::Protocol(_)
+                | Self::MailboxUnavailable(_)
+                | Self::Incomplete
         )
     }
 
@@ -48,11 +64,18 @@ impl ImapError {
     pub(super) fn keeps_connection(&self) -> bool {
         matches!(
             self,
-            Self::Rejected(_) | Self::AuthRejected(_) | Self::InvalidMailbox
+            Self::Rejected(_)
+                | Self::AuthRejected(_)
+                | Self::InvalidMailbox
+                | Self::Incomplete
+                | Self::NotFound
         )
     }
 
     pub(super) fn from_command(err: ImapClientError) -> Self {
+        if is_unconnected(&err) {
+            return Self::MailboxUnavailable(UNCONNECTED.into());
+        }
         if let Some(status) = err.status() {
             return Self::Rejected(status.text.clone());
         }
@@ -62,6 +85,9 @@ impl ImapError {
     /// 登录阶段的错误分类。只有明确的拒绝才算凭据错误，
     /// 服务器繁忙等临时故障不能让用户重新登录。
     pub(super) fn from_auth(err: ImapClientError) -> Self {
+        if is_unconnected(&err) {
+            return Self::MailboxUnavailable(UNCONNECTED.into());
+        }
         if let Some(status) = err.status() {
             return if is_temporary(status) {
                 Self::Disconnected(Some(io::Error::other(status.text.clone())))
@@ -92,6 +118,21 @@ impl ImapError {
             err => Self::Protocol(Box::new(err)),
         }
     }
+}
+
+/// Outlook 接受令牌之后，对后续命令的固定回复。
+const UNCONNECTED: &str = "User is authenticated but not connected";
+
+/// 登录成功后还会查询一次能力，错误可能嵌套在里面，因此逐层检查。
+fn is_unconnected(err: &ImapClientError) -> bool {
+    let mut current: Option<&dyn std::error::Error> = Some(err);
+    while let Some(err) = current {
+        if err.to_string().contains(UNCONNECTED) {
+            return true;
+        }
+        current = err.source();
+    }
+    false
 }
 
 fn is_temporary(status: &ImapStatusError) -> bool {
