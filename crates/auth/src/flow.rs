@@ -201,11 +201,17 @@ async fn read_target(stream: &mut TcpStream) -> Option<String> {
 }
 
 async fn respond(stream: &mut TcpStream, status: &str, title: &str, text: &str) {
+    // Android 不允许应用自行从后台回到前台，需要用户点击。
+    let back = if cfg!(target_os = "android") {
+        "<p><a href=\"mailaggregator://open\">返回应用 / Return to the app</a>"
+    } else {
+        ""
+    };
     // 页面内容全部为固定文本，不回显请求参数。
     let body = format!(
         "<!doctype html><meta charset=utf-8><meta name=viewport content=\"width=device-width\">\
          <title>{title}</title><body style=\"font:16px system-ui;margin:15vh auto;max-width:30em;\
-         text-align:center\"><h1 style=\"font-size:1.4em\">{title}</h1><p>{text}</p>"
+         text-align:center\"><h1 style=\"font-size:1.4em\">{title}</h1><p>{text}</p>{back}"
     );
     let response = format!(
         "HTTP/1.1 {status}\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\n\

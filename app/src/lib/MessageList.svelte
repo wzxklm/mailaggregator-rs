@@ -5,6 +5,7 @@
   import MailIcon from '@lucide/svelte/icons/mail'
   import Menu from '@lucide/svelte/icons/menu'
   import Paperclip from '@lucide/svelte/icons/paperclip'
+  import PenLine from '@lucide/svelte/icons/pen-line'
   import RefreshCw from '@lucide/svelte/icons/refresh-cw'
   import Star from '@lucide/svelte/icons/star'
   import Trash2 from '@lucide/svelte/icons/trash-2'
@@ -102,6 +103,9 @@
         <h1 class="grow ellipsis">{title}</h1>
         <button type="button" class="icon" title={t('list.sync')} aria-label={t('list.sync')} disabled={app.syncing || app.accounts.length === 0} onclick={() => app.sync()}>
           <RefreshCw size={17} class={app.syncing ? 'spin' : ''} />
+        </button>
+        <button type="button" class="icon phone" aria-label={t('nav.compose')} onclick={() => app.compose()}>
+          <PenLine size={18} />
         </button>
       </div>
     {/if}

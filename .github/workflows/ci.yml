@@ -137,4 +137,10 @@ jobs:
           arch: x86_64
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
-          script: scripts/android-test.sh "$RUNNER_TEMP/mailaggregator-debug.apk"
+          script: scripts/mail-servers.sh scripts/android-test.sh "$RUNNER_TEMP/mailaggregator-debug.apk" "$RUNNER_TEMP/screenshots"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: android-screenshots
+          path: ${{ runner.temp }}/screenshots
+          retention-days: 14

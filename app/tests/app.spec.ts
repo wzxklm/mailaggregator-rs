@@ -296,3 +296,52 @@ test('shows one pane at a time on a phone', async ({ page }) => {
   const width = await page.evaluate(() => document.documentElement.scrollWidth)
   expect(width).toBeLessThanOrEqual(390)
 })
+
+test('back button leaves one layer at a time', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 780 })
+  await open(page, { mobile: true })
+  await expect(rows(page)).toHaveCount(3)
+  const back = () => emit(page, 'back-button', { canGoBack: false })
+
+  await page.getByRole('button', { name: '写信' }).click()
+  await page.getByLabel('主题').fill('draft')
+  await back()
+  // 未发送的内容需要确认，再按一次返回键表示继续编辑。
+  await expect(page.locator('dialog.question')).toBeVisible()
+  await back()
+  await expect(page.locator('dialog.question')).toBeHidden()
+  await expect(page.getByLabel('主题')).toHaveValue('draft')
+  await back()
+  await page.locator('dialog.question button').last().click()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+
+  await row(page, 'Subject 1-0').getByText('Subject 1-0').click()
+  await expect(reader(page)).toBeVisible()
+  await back()
+  await expect(reader(page)).toBeHidden()
+
+  await page.getByRole('button', { name: '文件夹' }).click()
+  await page.getByRole('button', { name: 'Work' }).click()
+  await expect(page.getByText('没有邮件')).toBeVisible()
+  await back()
+  await expect(rows(page)).toHaveCount(3)
+  expect(await calls(page, 'leave')).toHaveLength(0)
+  await back()
+  await expect.poll(() => calls(page, 'leave')).toHaveLength(1)
+})
+
+test('opens the message from a tapped notification', async ({ page }) => {
+  await open(page, { openRequest: 10_001 })
+  await expect(reader(page).getByText('Subject 1-1')).toBeVisible()
+})
+
+test('turns on real-time delivery on a phone', async ({ page }) => {
+  await open(page, { mobile: true })
+  await page.getByRole('button', { name: '设置', exact: true }).click()
+  await page.getByLabel('实时接收新邮件').check()
+  await page.getByRole('button', { name: '打开电池优化设置' }).click()
+  expect((await calls(page, 'save_preferences')).at(-1).preferences.realtime).toBe(true)
+  expect(await calls(page, 'open_battery_settings')).toHaveLength(1)
+  // 启动时一次，开启时一次。
+  expect(await calls(page, 'request_notifications')).toHaveLength(2)
+})

@@ -1,0 +1,9 @@
+<resources>
+    <string name="channel_mail">新邮件</string>
+    <string name="channel_status">后台状态</string>
+    <string name="realtime_title">正在实时接收邮件</string>
+    <string name="sign_in_title">等待在浏览器中完成登录</string>
+    <plurals name="new_messages">
+        <item quantity="other">收到 %d 封新邮件</item>
+    </plurals>
+</resources>

@@ -9,6 +9,8 @@ export interface Options {
   /** 命令名对应的错误代号，命中一次后失效。 */
   errors?: Record<string, string>
   discovery?: unknown
+  /** 用户点击通知后要打开的邮件。 */
+  openRequest?: number
 }
 
 export interface Call {
@@ -61,7 +63,8 @@ function install(options: Options) {
   const errors = { ...options.errors }
   const calls: any[] = []
   const callbacks = new Map<number, (data: unknown) => void>()
-  const listeners: { event: string; handler: number }[] = []
+  /** 插件事件经由通道投递，`sent` 是通道中下一条消息的序号。 */
+  const listeners: { event: string; handler: number; sent?: number }[] = []
   let nextId = 1
 
   const addAccount = (email: string) => {
@@ -98,7 +101,12 @@ function install(options: Options) {
 
   const emit = (event: string, payload: unknown) => {
     for (const listener of listeners) {
-      if (listener.event === event) callbacks.get(listener.handler)?.({ event, id: 0, payload })
+      if (listener.event !== event) continue
+      const data =
+        listener.sent === undefined
+          ? { event, id: 0, payload }
+          : { index: listener.sent++, message: payload }
+      callbacks.get(listener.handler)?.(data)
     }
   }
   const changed = (ids: number[]) => {
@@ -119,6 +127,7 @@ function install(options: Options) {
         language: null,
         closeToTray: true,
         notifications: true,
+        realtime: false,
         remoteImages: false,
         verboseLog: false,
       },
@@ -199,12 +208,20 @@ function install(options: Options) {
     totp_codes: () => [
       { id: 1, issuer: 'Demo', label: 'me', algorithm: 'SHA1', digits: 6, period: 30, code: '123456', expiresAt: Date.now() + 30_000 },
     ],
+    take_open_request: () => {
+      const id = openRequest
+      openRequest = undefined
+      return id
+    },
+    'plugin:app|register_listener': ({ event, handler }) =>
+      void listeners.push({ event, handler: handler.id, sent: 0 }),
     'plugin:event|listen': ({ event, handler }) => {
       listeners.push({ event, handler })
       return handler
     },
   }
   let cancel = () => {}
+  let openRequest = options.openRequest
 
   const invoke = async (command: string, args: any = {}) => {
     calls.push({ command, args: JSON.parse(JSON.stringify(args)) })

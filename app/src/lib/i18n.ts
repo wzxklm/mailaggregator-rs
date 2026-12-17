@@ -226,6 +226,16 @@ const table = {
   'settings.language.system': ['跟随系统', 'System default'],
   'settings.closeToTray': ['关闭窗口后继续在后台接收邮件', 'Keep receiving mail after the window is closed'],
   'settings.notifications': ['新邮件通知', 'Notify me about new mail'],
+  'settings.realtime': ['实时接收新邮件', 'Receive new mail in real time'],
+  'settings.realtime.hint': [
+    '保持与服务器的连接，耗电较多，并显示一条常驻通知。关闭时约每 15 分钟检查一次',
+    'Stays connected to the server. Uses more battery and shows an ongoing notification. When off, mail is checked about every 15 minutes',
+  ],
+  'settings.battery.hint': [
+    '如果仍然收不到实时通知，请在电池优化中将本应用设为不优化。部分手机还需要允许自启动',
+    'If notifications still arrive late, exclude this app from battery optimization. Some phones also require allowing auto-start',
+  ],
+  'settings.battery': ['打开电池优化设置', 'Open battery optimization settings'],
   'settings.remoteImages': ['总是加载远程图片', 'Always load remote images'],
   'settings.remoteImages.hint': [
     '发件人可能借此得知你已阅读邮件',

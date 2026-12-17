@@ -3,6 +3,7 @@ package io.github.wzxklm.mailaggregator
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import androidx.work.Data
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.Worker
@@ -12,8 +13,21 @@ import java.io.File
 /** 由 scripts/android-test.sh 触发，在没有界面的进程中运行后台任务。 */
 class SelfTestReceiver : BroadcastReceiver() {
   override fun onReceive(context: Context, intent: Intent) {
-    File(context.dataDir, "self-test").createNewFile()
-    WorkManager.getInstance(context).enqueue(OneTimeWorkRequestBuilder<SelfTestWorker>().build())
+    val work = WorkManager.getInstance(context)
+    when (intent.getStringExtra("step")) {
+      // 界面不显示自检页面，而是正常运行。
+      "account" -> {
+        File(context.dataDir, "self-test").delete()
+        val server = Data.Builder().putString("server", intent.getStringExtra("server")).build()
+        work.enqueue(OneTimeWorkRequestBuilder<AddAccountWorker>().setInputData(server).build())
+      }
+      "realtime" -> Background.setRealtime(context, intent.getBooleanExtra("on", false))
+      "sync" -> work.enqueue(OneTimeWorkRequestBuilder<SyncWorker>().build())
+      else -> {
+        File(context.dataDir, "self-test").createNewFile()
+        work.enqueue(OneTimeWorkRequestBuilder<SelfTestWorker>().build())
+      }
+    }
   }
 }
 
@@ -22,4 +36,17 @@ class SelfTestWorker(context: Context, params: WorkerParameters) : Worker(contex
     NativeCore.prepare(applicationContext)
     return if (NativeCore.selfCheck().isEmpty()) Result.success() else Result.failure()
   }
+}
+
+class AddAccountWorker(context: Context, params: WorkerParameters) : Worker(context, params) {
+  override fun doWork(): Result {
+    NativeCore.prepare(applicationContext)
+    DebugCore.addAccount(inputData.getString("server") ?: return Result.failure())
+    return Result.success()
+  }
+}
+
+object DebugCore {
+  /** 格式为 `主机:IMAP 端口:SMTP 端口:用户:密码`，使用明文连接。 */
+  @JvmStatic external fun addAccount(server: String)
 }

@@ -16,7 +16,7 @@ mod tray;
 
 use std::path::{Path, PathBuf};
 
-use ma_engine::{Event, image_type};
+use ma_engine::image_type;
 use mailview::{Access, Mailview, Reply, Source};
 use prefs::Session;
 use self_test::SelfTest;
@@ -170,7 +170,7 @@ async fn load_image(data_dir: PathBuf, source: Source) -> Response<Vec<u8>> {
 /// 打开核心并开始后台同步，把事件转发给界面和通知。
 async fn start(app: AppHandle) {
     let dir = app.state::<DataDir>().0.clone();
-    let engine = match core::engine(dir.clone()).await {
+    let engine = match core::engine(dir).await {
         Ok(engine) => engine,
         Err(err) => {
             // 界面会在查询状态时得到同样的错误。
@@ -183,14 +183,18 @@ async fn start(app: AppHandle) {
         app.state::<Session>().set_prefs(prefs);
     }
     let mut events = engine.subscribe();
-    if !self_test::enabled(&dir) {
-        engine.set_live(true);
-    }
+    #[cfg(desktop)]
+    engine.set_live(true);
     loop {
         match events.recv().await {
             Ok(event) => {
-                if let Event::NewMail { messages, .. } = &event {
-                    notify::new_mail(&app, messages);
+                // Android 在没有界面时也要通知，由 `android` 模块统一处理。
+                #[cfg(desktop)]
+                if let ma_engine::Event::NewMail { messages, .. } = &event
+                    && app.state::<Session>().prefs().notifications
+                    && !is_focused(&app)
+                {
+                    notify::new_mail(messages);
                 }
                 let _ = app.emit_to(MAIN, "engine", &event);
             }
@@ -203,6 +207,25 @@ async fn start(app: AppHandle) {
 
 fn log_dir(data_dir: &Path) -> PathBuf {
     data_dir.join("logs")
+}
+
+fn main_window(app: &AppHandle) -> WebviewWindowBuilder<'_, tauri::Wry, AppHandle> {
+    let handle = app.clone();
+    let window = WebviewWindowBuilder::new(app, MAIN, WebviewUrl::default())
+        .on_navigation(move |url| allow_navigation(&handle, url))
+        .on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny);
+    #[cfg(desktop)]
+    let window = window
+        .title("MailAggregator")
+        .inner_size(1180.0, 760.0)
+        .min_inner_size(480.0, 480.0);
+    window
+}
+
+#[cfg(desktop)]
+fn is_focused(app: &AppHandle) -> bool {
+    app.get_webview_window(MAIN)
+        .is_some_and(|window| window.is_focused().unwrap_or(false))
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -219,7 +242,6 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
-        .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_clipboard_manager::init())
         .manage(Mailview::default())
         .manage(SelfTest::default())
@@ -294,26 +316,22 @@ pub fn run() {
             commands::save_preferences,
             commands::set_locale,
             commands::open_log_folder,
+            commands::take_open_request,
+            commands::request_notifications,
+            commands::open_battery_settings,
+            commands::leave,
         ])
         .setup(|app| {
             #[cfg(target_os = "android")]
             let data_dir = android::data_dir()?;
             #[cfg(not(target_os = "android"))]
             let data_dir = core::data_dir(app.path().app_data_dir()?);
+            // Android 在 `NativeCore.init` 中已经初始化。
+            #[cfg(desktop)]
             logging::init(&log_dir(&data_dir));
             app.manage(DataDir(data_dir));
 
-            let handle = app.handle().clone();
-            let window = WebviewWindowBuilder::new(app, MAIN, WebviewUrl::default())
-                .on_navigation(move |url| allow_navigation(&handle, url))
-                .on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny);
-            #[cfg(desktop)]
-            let window = window
-                .title("MailAggregator")
-                .inner_size(1180.0, 760.0)
-                .min_inner_size(480.0, 480.0);
-            window.build()?;
-
+            main_window(app.handle()).build()?;
             notify::init(app.handle());
             #[cfg(desktop)]
             if let Err(err) = tray::init(app.handle()) {
@@ -324,10 +342,7 @@ pub fn run() {
         })
         .build(tauri::generate_context!());
     match app {
-        #[cfg(desktop)]
         Ok(app) => app.run(on_event),
-        #[cfg(mobile)]
-        Ok(app) => app.run(|_, _| {}),
         Err(err) => {
             tracing::error!(%err, "应用无法启动");
             self_test::report(&Err(err.to_string()));
@@ -367,6 +382,23 @@ fn on_event(app: &AppHandle, event: tauri::RunEvent) {
                 let limit = std::time::Duration::from_secs(5);
                 let _ = tokio::time::timeout(limit, stop).await;
             });
+        }
+        _ => {}
+    }
+}
+
+#[cfg(target_os = "android")]
+fn on_event(app: &AppHandle, event: tauri::RunEvent) {
+    use tauri::RunEvent;
+
+    match event {
+        // 界面关闭后，后台任务和实时接收仍在同一进程中运行。
+        RunEvent::ExitRequested { api, .. } => api.prevent_exit(),
+        // 进程还在时再次打开应用，需要为新的界面重新创建窗口。
+        RunEvent::ActivityRequested { activity_id, .. } => {
+            if let Err(err) = main_window(app).activity_id(activity_id).build() {
+                tracing::error!(%err, "无法重新创建窗口");
+            }
         }
         _ => {}
     }

@@ -132,6 +132,8 @@ pub async fn add_with_oauth(
     email: String,
     settings: AccountSettings,
 ) -> Result<Account> {
+    #[cfg(target_os = "android")]
+    let _running = crate::android::SigningIn::start();
     let account = engine(&app)
         .await?
         .add_with_oauth(&email, settings, |url| crate::open_browser(&app, url))
@@ -142,6 +144,8 @@ pub async fn add_with_oauth(
 
 #[tauri::command]
 pub async fn reauthorize(app: AppHandle, id: i64) -> Result<()> {
+    #[cfg(target_os = "android")]
+    let _running = crate::android::SigningIn::start();
     let result = engine(&app)
         .await?
         .reauthorize(id, |url| crate::open_browser(&app, url))
@@ -405,6 +409,10 @@ fn read_only() -> OpenOptions {
 
 fn file_name(path: &FilePath) -> String {
     let text = path.to_string();
+    #[cfg(target_os = "android")]
+    if let Some(name) = crate::android::display_name(&text) {
+        return safe_name(&name);
+    }
     let name = text.rsplit(['/', '\\']).next().unwrap_or_default();
     if name.is_empty() {
         "attachment".into()
@@ -543,8 +551,38 @@ pub async fn save_preferences(app: AppHandle, preferences: Preferences) -> Resul
     let engine = engine(&app).await?;
     engine.set_setting(prefs::KEY, preferences.clone()).await?;
     crate::logging::set_verbose(preferences.verbose_log);
+    #[cfg(target_os = "android")]
+    if app.state::<Session>().prefs().realtime != preferences.realtime {
+        crate::android::set_realtime(preferences.realtime);
+    }
     app.state::<Session>().set_prefs(preferences);
     Ok(())
+}
+
+/// 用户点击通知后要打开的邮件。取出后即清除。
+#[tauri::command]
+pub fn take_open_request() -> Option<i64> {
+    crate::notify::take_request()
+}
+
+/// 请求显示通知的权限。桌面系统不需要。
+#[tauri::command]
+pub fn request_notifications() {
+    #[cfg(target_os = "android")]
+    crate::android::request_notifications();
+}
+
+#[tauri::command]
+pub fn open_battery_settings() {
+    #[cfg(target_os = "android")]
+    crate::android::open_battery_settings();
+}
+
+/// 在最外层按下返回键：回到桌面，应用保持原状。
+#[tauri::command]
+pub fn leave() {
+    #[cfg(target_os = "android")]
+    crate::android::leave();
 }
 
 /// 界面实际使用的语言，用于托盘菜单和通知。

@@ -62,7 +62,18 @@
         <input type="checkbox" checked={preferences.notifications} onchange={toggle('notifications')} />
         <span>{t('settings.notifications')}</span>
       </label>
-      {#if !app.status?.mobile}
+      {#if app.status?.mobile}
+        <label class="check">
+          <input type="checkbox" checked={preferences.realtime} onchange={toggle('realtime')} />
+          <span>{t('settings.realtime')}<br /><span class="small muted">{t('settings.realtime.hint')}</span></span>
+        </label>
+        {#if preferences.realtime}
+          <div class="stack">
+            <p class="small muted">{t('settings.battery.hint')}</p>
+            <div><button type="button" onclick={() => app.act(api.openBatterySettings)}>{t('settings.battery')}</button></div>
+          </div>
+        {/if}
+      {:else}
         <label class="check">
           <input type="checkbox" checked={preferences.closeToTray} onchange={toggle('closeToTray')} />
           <span>{t('settings.closeToTray')}</span>

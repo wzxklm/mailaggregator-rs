@@ -26,6 +26,8 @@ pub struct Preferences {
     /// 关闭窗口时留在后台继续接收邮件。
     pub close_to_tray: bool,
     pub notifications: bool,
+    /// 仅 Android：用前台服务保持连接，而不是每 15 分钟同步一次。
+    pub realtime: bool,
     /// 总是加载远程图片。发件人可以借此得知邮件已被阅读，因此默认关闭。
     pub remote_images: bool,
     pub verbose_log: bool,
@@ -37,6 +39,7 @@ impl Default for Preferences {
             language: None,
             close_to_tray: true,
             notifications: true,
+            realtime: false,
             remote_images: false,
             verbose_log: false,
         }
@@ -61,6 +64,7 @@ impl Session {
         *lock(&self.prefs) = prefs;
     }
 
+    #[cfg(desktop)]
     pub fn locale(&self) -> Locale {
         *lock(&self.locale)
     }

@@ -1,3 +1,4 @@
+import { onBackButtonPress } from '@tauri-apps/api/app'
 import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow'
 import { SvelteSet } from 'svelte/reactivity'
 import {
@@ -99,6 +100,7 @@ class App {
       if (status.selfTest) return
       await this.#listen()
       await this.refresh()
+      await this.#openRequested()
     } catch (error) {
       const { text, detail } = failure(error)
       this.startError = detail || text
@@ -110,11 +112,32 @@ class App {
     await Promise.all([
       window.listen<EngineEvent>('engine', ({ payload }) => this.#onEvent(payload)),
       window.listen('refresh', () => void this.refresh()),
-      window.listen<number>('open-message', ({ payload }) => void this.open(payload)),
+      window.listen('open-request', () => void this.act(() => this.#openRequested())),
       window.listen<string>('compose', ({ payload }) => this.composeTo(payload)),
       window.listen<string>('browser-failed', ({ payload }) => this.#browserFailed(payload)),
     ])
     globalThis.addEventListener('online', () => void api.networkChanged())
+    if (this.status?.mobile) await onBackButtonPress(() => void this.back())
+  }
+
+  /** 打开用户在通知中点击的邮件。 */
+  async #openRequested() {
+    const id = await api.takeOpenRequest()
+    // 不打断正在写的邮件或填写的设置，邮件仍在列表中。
+    if (id !== null && !this.dialog) await this.open(id)
+  }
+
+  /** Android 返回键：逐层退出，最后回到桌面。 */
+  async back() {
+    const dialog = [...document.querySelectorAll<HTMLDialogElement>('dialog[open]')].at(-1)
+    // 与按下 Esc 相同，由各对话框决定是否需要确认。
+    if (dialog) dialog.dispatchEvent(new Event('cancel', { cancelable: true }))
+    else if (this.pane === 'reader') this.closeMessage()
+    else if (this.pane === 'folders') this.pane = 'list'
+    else if (this.checked.size) this.checked.clear()
+    else if (this.status?.vault === 'unlocked' && this.scope.kind !== 'unified') {
+      await this.act(() => this.show({ kind: 'unified' }))
+    } else await api.leave()
   }
 
   #onEvent(event: EngineEvent) {
@@ -169,6 +192,7 @@ class App {
     const [accounts, states] = await Promise.all([api.accounts(), api.accountStates()])
     this.accounts = accounts
     this.states = states
+    this.#askForNotifications()
     await Promise.all(accounts.map((account) => this.#loadFolders(account.id)))
     for (const id of Object.keys(this.folders).map(Number)) {
       if (!accounts.some((account) => account.id === id)) delete this.folders[id]
@@ -180,6 +204,17 @@ class App {
       (scope.kind === 'folder' && this.folder(scope.id) !== undefined)
     if (exists) await this.reload()
     else await this.show({ kind: 'unified' })
+  }
+
+  #asked = false
+
+  /** 有了账号才请求通知权限，此时用户明白它的用途。系统会忽略多余的请求。 */
+  #askForNotifications() {
+    const { status } = this
+    if (this.#asked || !status?.mobile || !status.preferences.notifications) return
+    if (!this.accounts.length) return
+    this.#asked = true
+    void api.requestNotifications()
   }
 
   async #loadFolders(account: number) {
@@ -480,6 +515,9 @@ class App {
       await api.savePreferences(preferences)
       if (this.status) this.status.preferences = preferences
       await api.setLocale(applyLanguage(preferences.language))
+      if (this.status?.mobile && (change.notifications || change.realtime)) {
+        await api.requestNotifications()
+      }
     })
   }
 

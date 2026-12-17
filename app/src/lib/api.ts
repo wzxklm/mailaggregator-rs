@@ -11,6 +11,7 @@ export interface Preferences {
   language: 'zh' | 'en' | null
   closeToTray: boolean
   notifications: boolean
+  realtime: boolean
   remoteImages: boolean
   verboseLog: boolean
 }
@@ -294,4 +295,10 @@ export const api = {
     invoke<void>('save_preferences', { preferences }),
   setLocale: (locale: 'zh' | 'en') => invoke<void>('set_locale', { locale }),
   openLogFolder: () => invoke<void>('open_log_folder'),
+  takeOpenRequest: () => invoke<number | null>('take_open_request'),
+
+  // 以下仅用于 Android。
+  requestNotifications: () => invoke<void>('request_notifications'),
+  openBatterySettings: () => invoke<void>('open_battery_settings'),
+  leave: () => invoke<void>('leave'),
 }
