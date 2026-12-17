@@ -237,6 +237,7 @@ pub fn run() {
         .plugin(tauri_plugin_single_instance::init(|app, _, _| {
             show_main(app)
         }))
+        .plugin(tauri_plugin_notification::init())
         .manage(tray::Tray::default());
     let app = builder
         .plugin(tauri_plugin_opener::init())

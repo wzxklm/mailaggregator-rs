@@ -110,6 +110,9 @@ if match:
   fail "通知栏中没有：$1"
 }
 
+online() { adb shell dumpsys connectivity | grep -qE "Active default network: [0-9]+"; }
+wait_until "模拟器已联网" 120 online
+
 adb install -r -g "$1"
 adb logcat -c
 

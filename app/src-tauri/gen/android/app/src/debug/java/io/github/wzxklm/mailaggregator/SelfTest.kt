@@ -3,7 +3,9 @@ package io.github.wzxklm.mailaggregator
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import androidx.work.Constraints
 import androidx.work.Data
+import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.Worker
@@ -14,15 +16,21 @@ import java.io.File
 class SelfTestReceiver : BroadcastReceiver() {
   override fun onReceive(context: Context, intent: Intent) {
     val work = WorkManager.getInstance(context)
+    val online = Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
     when (intent.getStringExtra("step")) {
       // 界面不显示自检页面，而是正常运行。
       "account" -> {
         File(context.dataDir, "self-test").delete()
         val server = Data.Builder().putString("server", intent.getStringExtra("server")).build()
-        work.enqueue(OneTimeWorkRequestBuilder<AddAccountWorker>().setInputData(server).build())
+        work.enqueue(
+            OneTimeWorkRequestBuilder<AddAccountWorker>()
+                .setInputData(server)
+                .setConstraints(online)
+                .build())
       }
       "realtime" -> Background.setRealtime(context, intent.getBooleanExtra("on", false))
-      "sync" -> work.enqueue(OneTimeWorkRequestBuilder<SyncWorker>().build())
+      "sync" ->
+          work.enqueue(OneTimeWorkRequestBuilder<SyncWorker>().setConstraints(online).build())
       else -> {
         File(context.dataDir, "self-test").createNewFile()
         work.enqueue(OneTimeWorkRequestBuilder<SelfTestWorker>().build())
