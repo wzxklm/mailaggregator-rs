@@ -1,0 +1,34 @@
+services:
+  dev:
+    image: ${PROJECT_NAME}:latest
+    container_name: ${PROJECT_NAME}_container
+    init: true
+    shm_size: '32gb'
+    build:
+      context: ..
+      dockerfile: .devcontainer/Dockerfile
+      args:
+        TZ: ${TZ:-America/Los_Angeles}
+        GIT_DELTA_VERSION: 0.18.2
+    volumes:
+      - ..:/workspace/${PROJECT_NAME}:delegated
+      - ${DOCKER_VOLUMES_DIR:?请在 .env 中设置}/command_history:/commandhistory
+      - ${DOCKER_VOLUMES_DIR:?请在 .env 中设置}/claude_config:/home/sandboxuser/.claude
+      - ${DOCKER_VOLUMES_DIR:?请在 .env 中设置}/gh_config:/home/sandboxuser/.config/gh
+      - ${DOCKER_VOLUMES_DIR:?请在 .env 中设置}/hf_cache:/home/sandboxuser/.cache/huggingface
+    environment:
+      - NODE_OPTIONS=--max-old-space-size=4096
+      - CLAUDE_CONFIG_DIR=/home/sandboxuser/.claude
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    ports:
+      - "13007:13007"
+      - "127.0.0.1:${NOVNC_PORT:-6080}:6080"   # noVNC：主机 http://localhost:6080/vnc.html
+    command: sleep infinity
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]

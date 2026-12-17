@@ -1,0 +1,14 @@
+/target
+node_modules/
+dist/
+.env
+*.keystore
+*.jks
+keystore.properties
+*.db
+*.db-wal
+*.db-shm
+/app/test-results/
+/app/playwright-report/
+.DS_Store
+/app/src-tauri/gen/schemas/

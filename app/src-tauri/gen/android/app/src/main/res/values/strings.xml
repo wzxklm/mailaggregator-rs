@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">"MailAggregator"</string>
+    <string name="main_activity_title">"MailAggregator"</string>
+</resources>

@@ -1,0 +1,31 @@
+[package]
+name = "mailaggregator"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+publish.workspace = true
+
+[lib]
+name = "mailaggregator_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+ma-engine.workspace = true
+tauri = { version = "~2.13.1", features = [] }
+thiserror.workspace = true
+tracing.workspace = true
+serde.workspace = true
+tokio.workspace = true
+rand.workspace = true
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "std"] }
+
+[target.'cfg(target_os = "android")'.dependencies]
+jni = "0.21"
+android_log-sys = "0.3"
+
+[lints]
+workspace = true
