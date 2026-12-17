@@ -18,6 +18,7 @@ CREATE TABLE accounts (
     id            INTEGER PRIMARY KEY AUTOINCREMENT,
     email         TEXT    NOT NULL COLLATE NOCASE UNIQUE,
     display_name  TEXT,
+    user          TEXT    NOT NULL,
     imap_host     TEXT    NOT NULL,
     imap_port     INTEGER NOT NULL,
     imap_security TEXT    NOT NULL,

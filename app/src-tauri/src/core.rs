@@ -1,7 +1,7 @@
 //! 进程内唯一的 [`Engine`]。界面、后台任务和前台服务共用同一个实例，
 //! 避免多个写者同时操作数据库或并发刷新令牌。
 
-use std::{env, path::PathBuf};
+use std::path::PathBuf;
 
 use ma_engine::{Engine, EngineError};
 use tokio::sync::OnceCell;
@@ -25,6 +25,7 @@ pub async fn engine(data_dir: PathBuf) -> Result<&'static Engine, EngineError> {
 }
 
 /// 测试时用环境变量改到临时目录，不影响真实数据。
+#[cfg(not(target_os = "android"))]
 pub fn data_dir(default: PathBuf) -> PathBuf {
-    env::var_os("MA_DATA_DIR").map_or(default, PathBuf::from)
+    std::env::var_os("MA_DATA_DIR").map_or(default, PathBuf::from)
 }

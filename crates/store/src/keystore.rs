@@ -135,7 +135,7 @@ pub fn android_keystore(
     context: AndroidContext,
     service: &str,
 ) -> Result<Arc<dyn KeyStore>, KeyStoreError> {
-    use android_native_keyring_store::{Store, StoreConfig};
+    use android_native_keyring_store::by_store::store::{Store, StoreConfig};
 
     let store: Arc<CredentialStore> =
         Store::new_with_context(context, StoreConfig::default()).map_err(classify)?;

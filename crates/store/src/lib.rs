@@ -1,10 +1,14 @@
 //! 持久化：SQLite 数据库与凭据保险箱。
 
+pub mod accounts;
+pub mod credentials;
 mod db;
 mod keystore;
 mod vault;
 
-pub use db::{Db, DbError};
+pub use accounts::{Account, AccountSettings, AuthKind};
+pub use credentials::CredentialField;
+pub use db::{Db, StoreError};
 pub use keystore::{KeyStore, KeyStoreError, MemoryKeyStore};
 pub use vault::{Protection, SealContext, Vault, VaultError, VaultMeta};
 

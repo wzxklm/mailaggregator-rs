@@ -1,5 +1,7 @@
 //! 应用核心的唯一入口。不依赖界面框架，可以在没有窗口的后台进程中运行。
 
+mod broker;
+
 use std::{
     path::{Path, PathBuf},
     sync::{Arc, RwLock},
@@ -7,12 +9,13 @@ use std::{
 
 use base64::{Engine as _, prelude::BASE64_STANDARD};
 use ma_store::{
-    Db, DbError, KeyStore, KeyStoreError, SealContext, Vault, VaultError, VaultMeta,
+    Db, KeyStore, KeyStoreError, SealContext, StoreError, Vault, VaultError, VaultMeta,
     rusqlite::OptionalExtension,
 };
 use serde::Serialize;
 use thiserror::Error;
 
+pub use broker::{BrokerError, TokenBroker};
 pub use ma_store;
 
 #[derive(Debug, Error)]
@@ -20,7 +23,7 @@ pub enum EngineError {
     #[error("无法创建数据目录")]
     DataDir(#[source] std::io::Error),
     #[error(transparent)]
-    Db(#[from] DbError),
+    Store(#[from] StoreError),
     #[error(transparent)]
     Vault(#[from] VaultError),
     #[error("保险箱尚未解锁")]

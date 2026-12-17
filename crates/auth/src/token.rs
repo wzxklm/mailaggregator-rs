@@ -110,19 +110,14 @@ impl TokenClient {
         client: &ClientConfig,
         form: &[(&str, &str)],
     ) -> Result<TokenSet, TokenError> {
-        let mut body = url::form_urlencoded::Serializer::new(String::new());
-        body.extend_pairs(form)
-            .append_pair("client_id", &client.client_id);
-        if let Some(secret) = &client.client_secret {
-            body.append_pair("client_secret", secret);
-        }
+        let body = encode_form(client, form);
         let started = SystemTime::now();
         let response = self
             .http
             .post(&provider.token_endpoint)
             .header("content-type", "application/x-www-form-urlencoded")
             .header("accept", "application/json")
-            .body(body.finish())
+            .body(body)
             .timeout(Duration::from_secs(30))
             .send()
             .await
@@ -135,6 +130,16 @@ impl TokenClient {
             .map_err(|err| TokenError::Transient(err.without_url().to_string()))?;
         parse(status, &bytes, started)
     }
+}
+
+fn encode_form(client: &ClientConfig, form: &[(&str, &str)]) -> String {
+    let mut body = url::form_urlencoded::Serializer::new(String::new());
+    body.extend_pairs(form)
+        .append_pair("client_id", &client.client_id);
+    if let Some(secret) = &client.client_secret {
+        body.append_pair("client_secret", secret);
+    }
+    body.finish()
 }
 
 /// 只根据规范定义的 `error` 字段分类。响应正文可能含有令牌，不写日志。

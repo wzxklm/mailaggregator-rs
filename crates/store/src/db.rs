@@ -9,18 +9,26 @@ use rusqlite::{Connection, OpenFlags};
 use thiserror::Error;
 use tokio::sync::{Semaphore, mpsc, oneshot};
 
+use crate::vault::VaultError;
+
 const MIGRATIONS: &[&str] = &[include_str!("../migrations/001_init.sql")];
 const READERS: usize = 3;
 const WRITE_QUEUE: usize = 64;
 
 #[derive(Debug, Error)]
-pub enum DbError {
+pub enum StoreError {
     #[error("数据库错误")]
     Sqlite(#[from] rusqlite::Error),
     #[error("数据库由更新的版本创建（{found}），当前版本只支持到 {supported}")]
     TooNew { found: usize, supported: usize },
     #[error("数据库已关闭")]
     Closed,
+    #[error(transparent)]
+    Vault(#[from] VaultError),
+    #[error("记录不存在")]
+    NotFound,
+    #[error("该邮箱已经添加过")]
+    DuplicateAccount,
 }
 
 type Job = Box<dyn FnOnce(&mut Connection) + Send>;
@@ -42,7 +50,7 @@ struct Readers {
 }
 
 impl Db {
-    pub fn open(path: &Path) -> Result<Self, DbError> {
+    pub fn open(path: &Path) -> Result<Self, StoreError> {
         let mut conn = Connection::open(path)?;
         conn.busy_timeout(Duration::from_secs(5))?;
         conn.pragma_update(None, "journal_mode", "WAL")?;
@@ -60,7 +68,7 @@ impl Db {
                     job(&mut conn);
                 }
             })
-            .map_err(|_| DbError::Closed)?;
+            .map_err(|_| StoreError::Closed)?;
 
         Ok(Self {
             writer,
@@ -73,10 +81,10 @@ impl Db {
     }
 
     /// 在一个事务里执行写操作；闭包返回错误时整体回滚。
-    pub async fn write<T, F>(&self, f: F) -> Result<T, DbError>
+    pub async fn write<T, F>(&self, f: F) -> Result<T, StoreError>
     where
         T: Send + 'static,
-        F: FnOnce(&rusqlite::Transaction<'_>) -> Result<T, DbError> + Send + 'static,
+        F: FnOnce(&rusqlite::Transaction<'_>) -> Result<T, StoreError> + Send + 'static,
     {
         let (tx, rx) = oneshot::channel();
         let job: Job = Box::new(move |conn| {
@@ -89,14 +97,17 @@ impl Db {
             })();
             let _ = tx.send(result);
         });
-        self.writer.send(job).await.map_err(|_| DbError::Closed)?;
-        rx.await.map_err(|_| DbError::Closed)?
+        self.writer
+            .send(job)
+            .await
+            .map_err(|_| StoreError::Closed)?;
+        rx.await.map_err(|_| StoreError::Closed)?
     }
 
-    pub async fn read<T, F>(&self, f: F) -> Result<T, DbError>
+    pub async fn read<T, F>(&self, f: F) -> Result<T, StoreError>
     where
         T: Send + 'static,
-        F: FnOnce(&Connection) -> Result<T, DbError> + Send + 'static,
+        F: FnOnce(&Connection) -> Result<T, StoreError> + Send + 'static,
     {
         let permit = self
             .readers
@@ -104,7 +115,7 @@ impl Db {
             .clone()
             .acquire_owned()
             .await
-            .map_err(|_| DbError::Closed)?;
+            .map_err(|_| StoreError::Closed)?;
         let readers = self.readers.clone();
         tokio::task::spawn_blocking(move || {
             let _permit = permit;
@@ -120,22 +131,22 @@ impl Db {
             result
         })
         .await
-        .map_err(|_| DbError::Closed)?
+        .map_err(|_| StoreError::Closed)?
     }
 }
 
-fn open_reader(path: &Path) -> Result<Connection, DbError> {
+fn open_reader(path: &Path) -> Result<Connection, StoreError> {
     let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
     let conn = Connection::open_with_flags(path, flags)?;
     conn.busy_timeout(Duration::from_secs(5))?;
     Ok(conn)
 }
 
-fn migrate(conn: &mut Connection) -> Result<(), DbError> {
+fn migrate(conn: &mut Connection) -> Result<(), StoreError> {
     let version: i64 = conn.pragma_query_value(None, "user_version", |row| row.get(0))?;
     let version = version as usize;
     if version > MIGRATIONS.len() {
-        return Err(DbError::TooNew {
+        return Err(StoreError::TooNew {
             found: version,
             supported: MIGRATIONS.len(),
         });
@@ -155,9 +166,9 @@ mod tests {
 
     fn insert_account(txn: &rusqlite::Transaction<'_>, email: &str) -> rusqlite::Result<i64> {
         txn.execute(
-            "INSERT INTO accounts (email, imap_host, imap_port, imap_security, smtp_host,
+            "INSERT INTO accounts (email, user, imap_host, imap_port, imap_security, smtp_host,
              smtp_port, smtp_security, auth_kind, created_at)
-             VALUES (?1, 'h', 993, 'tls', 'h', 465, 'tls', 'password', 0)",
+             VALUES (?1, 'u', 'h', 993, 'tls', 'h', 465, 'tls', 'password', 0)",
             [email],
         )?;
         Ok(txn.last_insert_rowid())
@@ -167,7 +178,7 @@ mod tests {
     async fn failed_write_rolls_back() {
         let dir = tempfile::tempdir().unwrap();
         let db = Db::open(&dir.path().join("t.db")).unwrap();
-        let result: Result<(), DbError> = db
+        let result: Result<(), StoreError> = db
             .write(|txn| {
                 insert_account(txn, "a@example.com")?;
                 insert_account(txn, "A@example.com")?;
@@ -243,7 +254,7 @@ mod tests {
         drop(conn);
         assert!(matches!(
             Db::open(&path),
-            Err(DbError::TooNew { found: 999, .. })
+            Err(StoreError::TooNew { found: 999, .. })
         ));
     }
 }
