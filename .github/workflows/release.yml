@@ -117,7 +117,8 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/packages"
           find "target/${{ matrix.target }}/release/bundle" -type f \
-            \( -name '*.deb' -o -name '*.AppImage' -o -name '*-setup.exe' -o -name '*.dmg' \) \
+            \( -name 'MailAggregator*.deb' -o -name 'MailAggregator*.AppImage' \
+              -o -name 'MailAggregator*-setup.exe' -o -name 'MailAggregator*.dmg' \) \
             -exec cp {} "$RUNNER_TEMP/packages/" \;
           ls -l "$RUNNER_TEMP/packages"
       # 检查安装后的程序，而不是编译目录中的程序：缺少文件或依赖只有这时才会暴露。
@@ -139,7 +140,8 @@ jobs:
       - name: Test the package (macOS)
         if: runner.os == 'macOS' && matrix.target == 'aarch64-apple-darwin'
         run: |
-          hdiutil attach -nobrowse -mountpoint "$RUNNER_TEMP/dmg" "$RUNNER_TEMP"/packages/*.dmg
+          # 打开时会显示许可协议，需要应答。
+          PAGER=cat hdiutil attach -nobrowse -mountpoint "$RUNNER_TEMP/dmg" "$RUNNER_TEMP"/packages/*.dmg <<<Y
           cp -R "$RUNNER_TEMP/dmg/MailAggregator.app" "$RUNNER_TEMP/"
           hdiutil detach "$RUNNER_TEMP/dmg"
           codesign --verify --deep --strict "$RUNNER_TEMP/MailAggregator.app"
