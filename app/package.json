@@ -6,13 +6,16 @@
   "scripts": {
     "dev": "vite",
     "build": "svelte-check --fail-on-warnings && vite build",
-    "test": "vitest run",
+    "test": "vitest run src",
+    "test:ui": "playwright test",
     "tauri": "tauri"
   },
   "dependencies": {
     "@tauri-apps/api": "~2.13.0"
   },
   "devDependencies": {
+    "@lucide/svelte": "^1.94.0",
+    "@playwright/test": "^1.66.0",
     "@sveltejs/vite-plugin-svelte": "^7.3.3",
     "@tauri-apps/cli": "~2.13.1",
     "@tsconfig/svelte": "^5.0.0",

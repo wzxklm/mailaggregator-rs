@@ -53,6 +53,12 @@ jobs:
           npm ci
           npm run build
           npm test
+      - name: UI tests
+        if: runner.os == 'Linux'
+        working-directory: app
+        run: |
+          npx playwright install --with-deps --only-shell chromium
+          npm run test:ui
       - name: Format
         if: runner.os == 'Linux'
         run: cargo fmt --all --check

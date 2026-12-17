@@ -6,10 +6,13 @@ use std::{
     collections::HashMap,
     env, fs,
     path::Path,
-    sync::{Mutex, PoisonError},
+    sync::{
+        Mutex, PoisonError,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 
-use crate::mailview::{self, Access, Document, Image, Mailview};
+use crate::mailview::{self, Access, Document, Image, Mailview, Source};
 
 const LINK: &str = "https://example.com/self-test";
 
@@ -19,6 +22,7 @@ const PIXEL: &[u8] = b"GIF89a\x01\x00\x01\x00\x80\x00\x00\x00\x00\x00\xff\xff\xf
 #[derive(Default)]
 pub struct SelfTest {
     seen: Mutex<Vec<Access>>,
+    active: AtomicBool,
 }
 
 /// 桌面端由环境变量开启；Android 由调试版的广播接收器创建标记文件。
@@ -27,7 +31,15 @@ pub fn enabled(data_dir: &Path) -> bool {
 }
 
 impl SelfTest {
+    /// 自检进行中，链接只记录而不真正打开。
+    pub fn is_active(&self) -> bool {
+        self.active.load(Ordering::Relaxed)
+    }
+
     pub fn record(&self, access: Access) {
+        if !self.is_active() {
+            return;
+        }
         self.seen
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -35,6 +47,7 @@ impl SelfTest {
     }
 
     pub fn publish_page(&self, view: &Mailview) -> (String, String) {
+        self.active.store(true, Ordering::Relaxed);
         let id = mailview::new_token();
         let image = mailview::new_token();
         let link = mailview::new_token();
@@ -52,10 +65,10 @@ impl SelfTest {
             html,
             images: HashMap::from([(
                 image,
-                Image {
+                Source::Ready(Image {
                     content_type: "image/gif",
                     bytes: PIXEL.to_vec(),
-                },
+                }),
             )]),
             links: LINK
                 .parse()

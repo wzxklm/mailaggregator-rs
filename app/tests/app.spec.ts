@@ -1,0 +1,298 @@
+import { expect, test, type Page } from '@playwright/test'
+import { calls, emit, open } from './backend'
+
+const rows = (page: Page) => page.locator('li[data-id]')
+const row = (page: Page, subject: string) => rows(page).filter({ hasText: subject })
+const reader = (page: Page) => page.getByRole('article')
+
+test.beforeEach(({ page }) => {
+  page.on('pageerror', (error) => {
+    throw error
+  })
+})
+
+test('reads a message and marks it as read', async ({ page }) => {
+  await open(page, { accounts: 2 })
+  await expect(rows(page)).toHaveCount(6)
+  await row(page, 'Subject 1-0').getByText('Subject 1-0').click()
+
+  await expect(reader(page).getByRole('heading', { name: 'Subject 1-0' })).toBeVisible()
+  await expect(row(page, 'Subject 1-0')).not.toHaveClass(/unread/)
+  expect(await calls(page, 'set_read')).toEqual([{ ids: [10_000], read: true }])
+  // 内嵌图片不作为附件列出。
+  await expect(reader(page).getByText('report.pdf')).toBeVisible()
+  await expect(reader(page).getByText('logo.png')).toHaveCount(0)
+  await expect(page.locator('iframe')).toHaveAttribute('sandbox', '')
+
+  await page.getByRole('button', { name: '加载图片' }).click()
+  await expect(page.getByRole('button', { name: '加载图片' })).toHaveCount(0)
+  expect((await calls(page, 'open_message')).at(-1)).toEqual({ id: 10_000, remoteImages: true })
+})
+
+test('keeps the open message in the list while showing unread only', async ({ page }) => {
+  await open(page)
+  await page.getByRole('button', { name: '未读', exact: true }).click()
+  await row(page, 'Subject 1-1').getByText('Subject 1-1').click()
+  await expect(row(page, 'Subject 1-1')).not.toHaveClass(/unread/)
+  await page.waitForTimeout(400)
+  await expect(rows(page)).toHaveCount(3)
+  await row(page, 'Subject 1-2').getByText('Subject 1-2').click()
+  await expect(reader(page).getByRole('heading', { name: 'Subject 1-2' })).toBeVisible()
+  await expect(rows(page)).toHaveCount(2)
+})
+
+test('loads every page without gaps or duplicates', async ({ page }) => {
+  await open(page, { messages: 250 })
+  await expect(rows(page)).toHaveCount(100)
+  const list = page.locator('ul')
+  for (const count of [200, 250]) {
+    await list.evaluate((node) => node.scrollTo(0, node.scrollHeight))
+    await expect(rows(page)).toHaveCount(count)
+  }
+  // 刷新后仍保持已加载的数量。
+  await emit(page, 'engine', { kind: 'messagesChanged', accountId: 1, folderId: 10 })
+  await page.waitForTimeout(400)
+  await expect(rows(page)).toHaveCount(250)
+  const ids = await rows(page).evaluateAll((nodes) => nodes.map((n) => n.getAttribute('data-id')))
+  expect(new Set(ids).size).toBe(250)
+  await page.getByRole('button', { name: '加载更早的邮件' }).click()
+  expect(await calls(page, 'load_older')).toEqual([{ folder: 10 }])
+})
+
+test('restores the list when the server refuses a change', async ({ page }) => {
+  await open(page, { errors: { set_flagged: 'server_rejected' } })
+  await row(page, 'Subject 1-0').getByRole('button', { name: '加星标' }).click()
+  await expect(page.getByText('服务器拒绝了此操作')).toBeVisible()
+  await expect(row(page, 'Subject 1-0').getByRole('button', { name: '加星标' })).toBeVisible()
+})
+
+test('deletes permanently only after asking', async ({ page }) => {
+  await open(page, { errors: { delete_messages: 'no_trash' } })
+  await row(page, 'Subject 1-0').getByText('Subject 1-0').click()
+  await reader(page).getByRole('button', { name: '删除' }).click()
+  const question = page.getByRole('dialog')
+  await question.getByRole('button', { name: '取消' }).click()
+  await expect(rows(page)).toHaveCount(3)
+  expect(await calls(page, 'delete_messages')).toEqual([{ ids: [10_000], permanent: false }])
+
+  await reader(page).getByRole('button', { name: '删除' }).click()
+  await expect(rows(page)).toHaveCount(2)
+  await expect(reader(page).getByRole('heading', { name: 'Subject 1-1' })).toBeVisible()
+})
+
+test('asks before deleting from the trash', async ({ page }) => {
+  await open(page)
+  await row(page, 'Subject 1-0').getByText('Subject 1-0').click()
+  await reader(page).getByRole('button', { name: '移动' }).click()
+  await page.getByRole('dialog').getByRole('button', { name: '已删除' }).click()
+  await page.getByRole('navigation').getByRole('button', { name: '已删除' }).click()
+  await row(page, 'Subject 1-0').getByRole('checkbox').check()
+  await page.getByRole('button', { name: '删除', exact: true }).click()
+  await expect(page.getByRole('dialog')).toContainText('永久删除')
+  expect(await calls(page, 'delete_messages')).toEqual([])
+  await page.getByRole('dialog').getByRole('button', { name: '删除' }).click()
+  await expect(rows(page)).toHaveCount(0)
+})
+
+test('moves mail only within one account', async ({ page }) => {
+  await open(page, { accounts: 2 })
+  await row(page, 'Subject 1-0').getByRole('checkbox').check()
+  await row(page, 'Subject 2-0').getByRole('checkbox').check()
+  await page.getByRole('button', { name: '移动' }).click()
+  await expect(page.getByText('只能同时移动同一个账号的邮件')).toBeVisible()
+  await row(page, 'Subject 2-0').getByRole('checkbox').uncheck()
+  await page.getByRole('button', { name: '移动' }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Work' }).click()
+  await expect(rows(page)).toHaveCount(5)
+  expect(await calls(page, 'move_messages')).toEqual([{ ids: [10_000], folder: 12 }])
+})
+
+test('sends what the user edited and keeps the draft on failure', async ({ page }) => {
+  await open(page, { errors: { send: 'smtp_network' } })
+  await row(page, 'Subject 1-0').getByText('Subject 1-0').click()
+  await reader(page).getByRole('button', { name: '回复', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: '写信' })
+  await expect(dialog.getByLabel('正文')).toBeFocused()
+  await dialog.getByLabel('正文').fill('你好')
+  await dialog.getByLabel('收件人').fill('other@example.com')
+  await dialog.getByRole('button', { name: '添加附件' }).click()
+  await expect(dialog.getByText('photo.jpg')).toBeVisible()
+  await dialog.getByRole('button', { name: '发送' }).click()
+  await expect(dialog.getByText('无法连接发信服务器')).toBeVisible()
+  await expect(dialog.getByLabel('正文')).toHaveValue('你好')
+
+  await dialog.getByRole('button', { name: '发送' }).click()
+  await expect(page.getByText('邮件已发送')).toBeVisible()
+  await expect(dialog).toHaveCount(0)
+  expect((await calls(page, 'send')).at(-1)).toEqual({
+    draft: {
+      accountId: 1,
+      to: 'other@example.com',
+      cc: '',
+      bcc: '',
+      subject: 'Re: Subject',
+      text: '你好',
+      quote: { messageId: 10_000, kind: 'reply' },
+      language: 'zh',
+      forwarded: [],
+    },
+    files: ['f1'],
+  })
+})
+
+test('does not lose a draft by accident', async ({ page }) => {
+  await open(page)
+  await emit(page, 'compose', 'mailto:a@example.com?subject=Hi')
+  const dialog = page.getByRole('dialog', { name: '写信' })
+  await expect(dialog.getByLabel('主题')).toHaveValue('Hi')
+  await dialog.getByLabel('正文').fill('draft')
+  await page.keyboard.press('Escape')
+  await page.getByRole('dialog', { name: '放弃' }).getByRole('button', { name: '取消' }).click()
+  await emit(page, 'compose', 'mailto:b@example.com')
+  await expect(dialog.getByLabel('正文')).toHaveValue('draft')
+  await page.keyboard.press('Escape')
+  await page.getByRole('button', { name: '放弃' }).click()
+  await expect(dialog).toHaveCount(0)
+})
+
+test('adds an account with browser sign-in and lets the user cancel', async ({ page }) => {
+  const server = (host: string) => ({ host, port: 993, security: 'tls' })
+  await open(page, {
+    accounts: 0,
+    discovery: {
+      imap: server('imap.gmail.com'),
+      smtp: server('smtp.gmail.com'),
+      user: 'me@gmail.com',
+      needsConfirmation: false,
+      oauth: { id: 'google', name: 'Gmail' },
+      password: true,
+    },
+  })
+  await page.getByRole('navigation').getByRole('button', { name: '添加账号' }).click()
+  await page.getByLabel('邮箱地址').fill('me@gmail.com')
+  await page.keyboard.press('Enter')
+  await page.getByRole('button', { name: '用浏览器登录 Gmail' }).click()
+  await emit(page, 'browser-failed', 'https://accounts.example/auth')
+  await expect(page.getByLabel('复制地址')).toHaveValue('https://accounts.example/auth')
+  await page.getByRole('button', { name: '取消' }).click()
+  await expect(page.getByRole('button', { name: '用浏览器登录 Gmail' })).toBeVisible()
+  expect((await calls(page, 'add_with_oauth'))[0].settings.auth).toEqual({
+    kind: 'oauth',
+    provider: 'google',
+  })
+})
+
+test('requires servers from an unsafe lookup to be checked first', async ({ page }) => {
+  const server = { host: 'mail.evil.example', port: 993, security: 'tls' }
+  await open(page, {
+    accounts: 0,
+    discovery: { imap: server, smtp: server, user: 'me', needsConfirmation: true, oauth: null, password: true },
+    errors: { add_with_password: 'login_rejected' },
+  })
+  await page.getByRole('navigation').getByRole('button', { name: '添加账号' }).click()
+  await page.getByLabel('邮箱地址').fill('me@corp.example')
+  await page.getByRole('button', { name: '继续' }).click()
+  await page.getByLabel('密码或授权码').fill('secret')
+  const login = page.getByRole('button', { name: '登录', exact: true })
+  await expect(login).toBeDisabled()
+  await page.getByLabel('我已核对服务器地址').check()
+  await login.click()
+  await expect(page.getByText('用户名或密码不正确')).toBeVisible()
+  await login.click()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await expect(rows(page)).toHaveCount(3)
+})
+
+test('asks for consent before using an unencrypted connection', async ({ page }) => {
+  await open(page, { accounts: 0 })
+  await page.getByRole('navigation').getByRole('button', { name: '添加账号' }).click()
+  await page.getByLabel('邮箱地址').fill('me@corp.example')
+  await page.getByRole('button', { name: '继续' }).click()
+  await expect(page.getByText('没有找到这个邮箱的服务器')).toBeVisible()
+  const imap = page.getByRole('group', { name: '收信服务器' })
+  await imap.getByLabel('地址').fill('mail.corp.example')
+  await imap.getByLabel('加密方式').selectOption('plain')
+  await expect(imap.getByLabel('端口')).toHaveValue('143')
+  await page.getByRole('group', { name: '发信服务器' }).getByLabel('地址').fill('mail.corp.example')
+  await page.getByLabel('密码或授权码').fill('secret')
+  const login = page.getByRole('button', { name: '登录', exact: true })
+  await expect(login).toBeDisabled()
+  await page.getByLabel('我了解风险').check()
+  await expect(login).toBeEnabled()
+})
+
+test('shows why an account stopped syncing', async ({ page }) => {
+  await open(page)
+  const state = { code: 'login_expired', message: 'expired', retryAt: null }
+  await emit(page, 'engine', { kind: 'accountState', accountId: 1, state: { kind: 'needsLogin', ...state } })
+  await page.getByRole('button', { name: '重新登录' }).click()
+  await expect(page.getByRole('dialog')).toContainText('登录已失效，请重新登录')
+})
+
+test('creates a master password when there is no keystore', async ({ page }) => {
+  await open(page, { vault: 'unavailable' })
+  const create = page.getByRole('button', { name: '设置主密码' })
+  await page.getByLabel('主密码').fill('long enough')
+  await page.getByLabel('再输入一次').fill('different')
+  await expect(create).toBeDisabled()
+  await page.getByLabel('再输入一次').fill('long enough')
+  await create.click()
+  await expect(rows(page)).toHaveCount(3)
+})
+
+test('keeps asking after a wrong master password', async ({ page }) => {
+  await open(page, {
+    vault: 'passphrase_required',
+    errors: { unlock_with_passphrase: 'wrong_passphrase' },
+  })
+  await page.getByLabel('主密码').fill('x')
+  await page.keyboard.press('Enter')
+  await expect(page.getByText('主密码不正确')).toBeVisible()
+  await page.keyboard.press('Enter')
+  await expect(rows(page)).toHaveCount(3)
+})
+
+test('explains AI problems and leads to the settings', async ({ page }) => {
+  await open(page, { errors: { ask_ai: 'ai_not_configured' } })
+  await row(page, 'Subject 1-0').getByText('Subject 1-0').click()
+  await reader(page).getByRole('button', { name: '总结' }).click()
+  await reader(page).getByRole('button', { name: '配置 AI 服务' }).click()
+  await page.getByLabel('服务地址').fill('https://ai.example/v1')
+  await page.getByRole('button', { name: '保存' }).click()
+  // 没有重新输入密钥时，必须保留原有的。
+  expect((await calls(page, 'save_ai_settings'))[0].key).toBeNull()
+  await reader(page).getByRole('button', { name: '翻译' }).click()
+  await expect(page.getByText('只处理了开头部分')).toBeVisible()
+  for (const frame of await page.locator('iframe').all()) {
+    await expect(frame).toHaveAttribute('sandbox', '')
+  }
+})
+
+test('switches language and copies a code', async ({ page }) => {
+  await open(page)
+  await page.getByRole('button', { name: '设置', exact: true }).click()
+  await page.getByLabel('语言').selectOption('en')
+  await expect(page.getByRole('dialog', { name: 'Settings' })).toBeVisible()
+  expect((await calls(page, 'set_locale')).at(-1)).toEqual({ locale: 'en' })
+  await page.keyboard.press('Escape')
+  await page.getByRole('button', { name: 'Two-step codes' }).click()
+  await page.getByRole('button', { name: 'Copy code' }).click()
+  expect(await calls(page, 'copy_secret')).toEqual([{ text: '123456' }])
+  // 提示必须显示在对话框上方，并且可以点击。
+  await page.getByText('Copied').click({ trial: true })
+})
+
+test('shows one pane at a time on a phone', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 780 })
+  await open(page, { mobile: true })
+  await row(page, 'Subject 1-0').getByText('Subject 1-0').click()
+  await expect(reader(page)).toBeVisible()
+  await expect(rows(page).first()).toBeHidden()
+  await page.getByRole('button', { name: '返回' }).click()
+  await expect(reader(page)).toBeHidden()
+  await page.getByRole('button', { name: '文件夹' }).click()
+  await page.getByRole('button', { name: 'Work' }).click()
+  await expect(page.getByText('没有邮件')).toBeVisible()
+  const width = await page.evaluate(() => document.documentElement.scrollWidth)
+  expect(width).toBeLessThanOrEqual(390)
+})

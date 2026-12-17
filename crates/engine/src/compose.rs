@@ -236,7 +236,12 @@ fn reply_subject(subject: &str, kind: ReplyKind) -> String {
 
 fn format_contacts(contacts: &[Contact]) -> String {
     let format = |contact: &Contact| match &contact.name {
-        Some(name) => format!("\"{}\" <{}>", name.replace('"', "'"), contact.address),
+        // 名字中有标点时必须加引号，否则逗号会被当成地址的分隔。
+        Some(name) if name.contains(|c: char| c.is_ascii_punctuation()) => {
+            let name = name.replace(['"', '\\'], "'");
+            format!("\"{name}\" <{}>", contact.address)
+        }
+        Some(name) => format!("{name} <{}>", contact.address),
         None => contact.address.clone(),
     };
     contacts.iter().map(format).collect::<Vec<_>>().join(", ")
@@ -479,5 +484,24 @@ mod tests {
         assert!(mail.text.contains("From: 发件 \"人\" <boss@x.com>"));
         assert!(mail.text.contains("Subject: 计划"));
         assert!(mail.in_reply_to.is_none());
+    }
+
+    #[test]
+    fn prefilled_recipients_survive_editing() {
+        let contacts: Vec<Contact> = ["李 四", "Doe, John", "O\\\"Brien", "a@b.c"]
+            .into_iter()
+            .map(|name| Contact {
+                name: Some(name.into()),
+                address: "x@example.com".into(),
+            })
+            .collect();
+        let text = format_contacts(&contacts);
+        assert!(
+            text.starts_with("李 四 <x@example.com>, \"Doe, John\" <"),
+            "{text}"
+        );
+        let parsed = parse_recipients(&text).unwrap();
+        assert_eq!(parsed.len(), 4, "{parsed:?}");
+        assert_eq!(parsed[..2], contacts[..2]);
     }
 }

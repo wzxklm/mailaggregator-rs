@@ -1,11 +1,22 @@
 :root {
-  --bg: #f6f7f9;
+  --bg: #f3f5f7;
   --surface: #ffffff;
+  --raised: #ffffff;
+  --hover: #eceff3;
+  --selected: #dfe8fb;
   --text: #1c2127;
   --muted: #5d6773;
   --border: #dde1e6;
   --accent: #2459c9;
+  --on-accent: #ffffff;
   --danger: #b3261e;
+  --warning: #8a5300;
+  --warning-bg: #fff3dc;
+  --ok: #1f7a43;
+  --star: #c77700;
+  --shadow: 0 12px 40px rgb(15 25 40 / 25%);
+  --radius: 8px;
+  color-scheme: light dark;
   font: 14px/1.5 system-ui, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif;
   color: var(--text);
   background: var(--bg);
@@ -15,11 +26,20 @@
   :root {
     --bg: #15181c;
     --surface: #1d2126;
+    --raised: #262b31;
+    --hover: #2a3037;
+    --selected: #2b3b5c;
     --text: #e6e9ed;
-    --muted: #98a2ae;
-    --border: #30363d;
+    --muted: #9ba5b1;
+    --border: #333a42;
     --accent: #84a9ff;
+    --on-accent: #10192c;
     --danger: #ff8a80;
+    --warning: #f3c37a;
+    --warning-bg: #3a2e18;
+    --ok: #6fcf97;
+    --star: #f5b54a;
+    --shadow: 0 12px 40px rgb(0 0 0 / 60%);
   }
 }
 
@@ -27,6 +47,239 @@
   box-sizing: border-box;
 }
 
+html,
+body,
+#app {
+  height: 100%;
+}
+
 body {
   margin: 0;
+  overflow: hidden;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+h1,
+h2,
+h3,
+p {
+  margin: 0;
+}
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+
+button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 4px 12px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--raised);
+  cursor: pointer;
+}
+
+button:hover:not(:disabled) {
+  background: var(--hover);
+}
+
+button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+button.primary {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+button.primary:hover:not(:disabled) {
+  background: var(--accent);
+  filter: brightness(1.08);
+}
+
+button.danger {
+  color: var(--danger);
+}
+
+button.plain,
+button.icon {
+  border-color: transparent;
+  background: none;
+}
+
+button.icon {
+  width: 32px;
+  padding: 0;
+  flex: none;
+}
+
+button.link {
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+}
+
+button.link:hover:not(:disabled) {
+  background: none;
+  text-decoration: underline;
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+input:not([type='checkbox']),
+select,
+textarea {
+  width: 100%;
+  min-height: 34px;
+  padding: 5px 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+}
+
+select {
+  appearance: none;
+  padding-right: 28px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' fill='none' stroke='%23808a96' stroke-width='1.8'%3E%3Cpath d='m2.5 4.5 3.5 3.5 3.5-3.5'/%3E%3C/svg%3E");
+  background-position: right 9px center;
+  background-repeat: no-repeat;
+}
+
+input[type='checkbox'] {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  flex: none;
+  accent-color: var(--accent);
+}
+
+fieldset {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.muted {
+  color: var(--muted);
+}
+
+.small {
+  font-size: 12px;
+}
+
+.error {
+  color: var(--danger);
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.notice {
+  padding: 8px 12px;
+  border-radius: 6px;
+  background: var(--warning-bg);
+  color: var(--warning);
+}
+
+.ellipsis {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.stack {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.row.end {
+  justify-content: flex-end;
+}
+
+.grow {
+  flex: 1;
+  min-width: 0;
+}
+
+.check {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.check input {
+  margin-top: 3px;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.field > span:first-child {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.spin {
+  animation: spin 1s linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .spin {
+    animation-duration: 4s;
+  }
+}
+
+/* 触屏需要更大的点击范围。 */
+@media (pointer: coarse) {
+  button {
+    min-height: 40px;
+  }
+
+  button.icon {
+    width: 40px;
+  }
+
+  button.link {
+    min-height: 0;
+  }
+
+  input:not([type='checkbox']),
+  select,
+  textarea {
+    min-height: 42px;
+    font-size: 16px;
+  }
 }

@@ -8,6 +8,7 @@ MailAggregator 的 Rust 重写：一套代码支持 Windows、Linux、macOS、An
 - `crates/mail`：IMAP、SMTP、MIME
 - `crates/engine`：业务核心的唯一入口。它及以上各 crate 都不能依赖 Tauri，因为安卓后台没有界面。每个账号一个任务（`worker.rs`）独占连接，同步算法在 `sync.rs`
 - `app/src-tauri`：Tauri 适配层；`app/src`：Svelte 界面，中英双语在 `src/lib/i18n.ts`
+- `app/src/lib/app.svelte.ts`：界面状态与全部操作的唯一入口；新增错误代号时须在 `i18n.ts` 补译文（有测试检查）
 - `app/src-tauri/gen/android`：Android 工程，已入库并手工修改，不要重新生成
 
 约定：
@@ -26,6 +27,7 @@ scripts/mail-servers.sh scripts/with-keyring.sh cargo test --workspace -- --incl
 # 开发用命令行，不开界面即可收发邮件
 MA_DATA_DIR=/tmp/ma scripts/with-keyring.sh cargo run -p ma-engine --example ma
 cd app && npm run build && npm test          # 前端检查与测试
+cd app && npm run build && npm run test:ui   # 界面测试，Rust 端由 tests/backend.ts 模拟
 cd app && npx tauri dev                      # 在 noVNC 中查看窗口
 cd app && npx tauri build --debug --no-bundle
 scripts/with-keyring.sh scripts/self-test.sh target/debug/mailaggregator   # 真实窗口自检

@@ -27,7 +27,7 @@ const ORIGIN: &str = if cfg!(any(windows, target_os = "android")) {
 #[derive(Default)]
 pub struct Document {
     pub html: String,
-    pub images: HashMap<String, Image>,
+    pub images: HashMap<String, Source>,
     pub links: HashMap<String, Url>,
 }
 
@@ -35,6 +35,24 @@ pub struct Document {
 pub struct Image {
     pub content_type: &'static str,
     pub bytes: Vec<u8>,
+}
+
+/// 图片从哪里取得。除自检外都在正文请求时才加载。
+#[derive(Clone)]
+pub enum Source {
+    Ready(Image),
+    /// 邮件的内嵌附件。
+    Embedded(i64),
+    /// 用户已允许加载的远程图片。
+    Remote {
+        account: i64,
+        url: Url,
+    },
+}
+
+pub enum Reply {
+    Now(Response<Vec<u8>>),
+    Load(Source),
 }
 
 /// 一次请求的含义，供调用者处理副作用和自检记录。
@@ -83,42 +101,46 @@ impl Mailview {
         }
     }
 
-    pub fn handle(&self, request: &Request<Vec<u8>>) -> (Access, Response<Vec<u8>>) {
+    pub fn handle(&self, request: &Request<Vec<u8>>) -> (Access, Reply) {
         let path = request.uri().path().to_owned();
+        match self.answer(request, &path) {
+            Some(answer) => answer,
+            None => (Access::Denied(path), Reply::Now(not_found())),
+        }
+    }
+
+    fn answer(&self, request: &Request<Vec<u8>>, path: &str) -> Option<(Access, Reply)> {
         if request.method() != Method::GET {
-            return denied(path);
+            return None;
         }
         let documents = self.lock();
         let parts: Vec<&str> = path.trim_matches('/').split('/').collect();
-        let Some((_, document)) = documents
+        let (_, document) = documents
             .iter()
-            .find(|(id, _)| Some(&id.as_str()) == parts.first())
-        else {
-            return denied(path);
-        };
-        match parts[1..] {
+            .find(|(id, _)| Some(&id.as_str()) == parts.first())?;
+        Some(match parts[1..] {
             [] => {
                 let body = document.html.clone().into_bytes();
                 let response = respond(StatusCode::OK, "text/html; charset=utf-8", body);
-                (Access::Document, response)
+                (Access::Document, Reply::Now(response))
             }
-            ["img", token] => match document.images.get(token) {
-                Some(image) => {
-                    let response = respond(StatusCode::OK, image.content_type, image.bytes.clone());
-                    (Access::Image, response)
-                }
-                None => denied(path),
-            },
-            ["open", token] => match document.links.get(token) {
+            ["img", token] => {
+                let reply = match document.images.get(token)? {
+                    Source::Ready(image) => {
+                        Reply::Now(image_response(image.content_type, image.bytes.clone()))
+                    }
+                    source => Reply::Load(source.clone()),
+                };
+                (Access::Image, reply)
+            }
+            ["open", token] => {
                 // 204 让 iframe 停留在当前正文，不发生跳转。
-                Some(url) => {
-                    let response = respond(StatusCode::NO_CONTENT, "text/plain", Vec::new());
-                    (Access::Open(url.clone()), response)
-                }
-                None => denied(path),
-            },
-            _ => denied(path),
-        }
+                let url = document.links.get(token)?.clone();
+                let response = respond(StatusCode::NO_CONTENT, "text/plain", Vec::new());
+                (Access::Open(url), Reply::Now(response))
+            }
+            _ => return None,
+        })
     }
 
     /// 查找链接令牌对应的真实地址，用于在导航发生前拦截。
@@ -144,9 +166,12 @@ pub fn is_mailview_url(url: &Url) -> bool {
     url.scheme() == SCHEME || url.host_str() == Some("mailview.localhost")
 }
 
-fn denied(path: String) -> (Access, Response<Vec<u8>>) {
-    let response = respond(StatusCode::NOT_FOUND, "text/plain", Vec::new());
-    (Access::Denied(path), response)
+pub fn image_response(content_type: &str, bytes: Vec<u8>) -> Response<Vec<u8>> {
+    respond(StatusCode::OK, content_type, bytes)
+}
+
+pub fn not_found() -> Response<Vec<u8>> {
+    respond(StatusCode::NOT_FOUND, "text/plain", Vec::new())
 }
 
 pub fn forbidden() -> Response<Vec<u8>> {
@@ -181,7 +206,11 @@ mod tests {
     use super::*;
 
     fn get(view: &Mailview, url: &str) -> (Access, Response<Vec<u8>>) {
-        view.handle(&Request::get(url).body(Vec::new()).unwrap())
+        let (access, reply) = view.handle(&Request::get(url).body(Vec::new()).unwrap());
+        match reply {
+            Reply::Now(response) => (access, response),
+            Reply::Load(_) => panic!("不应触发加载"),
+        }
     }
 
     fn sample() -> Mailview {
@@ -259,8 +288,13 @@ mod tests {
 
     #[test]
     fn frontend_iframes_never_relax_the_sandbox() {
-        let source = include_str!("../../src/lib/SelfTest.svelte");
-        assert!(source.contains("sandbox=\"\""));
-        assert!(!source.contains("allow-"));
+        for source in [
+            include_str!("../../src/lib/SelfTest.svelte"),
+            include_str!("../../src/lib/MailFrame.svelte"),
+        ] {
+            assert_eq!(source.matches("<iframe").count(), 1);
+            assert!(source.contains("sandbox=\"\""));
+            assert!(!source.contains("allow-"));
+        }
     }
 }

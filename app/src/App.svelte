@@ -1,53 +1,105 @@
 <script lang="ts">
   import { onMount } from 'svelte'
-  import { api, type Status } from './lib/api'
-  import { detectLocale, translate, type MessageKey } from './lib/i18n'
+  import AccountDialog from './lib/AccountDialog.svelte'
+  import AddAccount from './lib/AddAccount.svelte'
+  import { app } from './lib/app.svelte'
+  import Compose from './lib/Compose.svelte'
+  import { t } from './lib/locale.svelte'
+  import MessageList from './lib/MessageList.svelte'
+  import MoveDialog from './lib/MoveDialog.svelte'
+  import Question from './lib/Question.svelte'
+  import Reader from './lib/Reader.svelte'
   import SelfTest from './lib/SelfTest.svelte'
+  import SettingsDialog from './lib/SettingsDialog.svelte'
+  import Sidebar from './lib/Sidebar.svelte'
+  import Toasts from './lib/Toasts.svelte'
+  import TotpDialog from './lib/TotpDialog.svelte'
+  import VaultGate from './lib/VaultGate.svelte'
 
-  const locale = detectLocale(navigator.languages)
-  const t = (key: MessageKey, values?: Record<string, string | number>) =>
-    translate(locale, key, values)
+  const editing = $derived(app.dialog?.kind === 'account' ? app.account(app.dialog.id) : undefined)
 
-  let status: Status | undefined = $state()
-  let failure = $state('')
-
-  onMount(async () => {
-    document.documentElement.lang = locale === 'zh' ? 'zh-CN' : 'en'
-    try {
-      status = await api.status()
-    } catch (error) {
-      failure = String(error)
-    }
-  })
+  onMount(() => app.start())
 </script>
 
-<main>
-  <h1>{t('app.title')}</h1>
-  {#if failure}
-    <p class="error">{t('app.failed', { reason: failure })}</p>
-  {:else if status}
-    <p>{t('app.empty')}</p>
-    <p class="muted">{t(`vault.${status.vault}`)}</p>
-    {#if status.selfTest}<SelfTest />{/if}
+{#if app.startError}
+  <main class="failed stack">
+    <p class="error" role="alert">{t('app.failed', { reason: app.startError })}</p>
+    <button type="button" onclick={() => app.start()}>{t('app.retry')}</button>
+  </main>
+{:else if app.status?.selfTest}
+  <SelfTest />
+{:else if app.status && app.status.vault !== 'unlocked'}
+  <VaultGate vault={app.status.vault} />
+{:else if app.status}
+  <main class="panes {app.pane}">
+    <div class="pane side"><Sidebar /></div>
+    <div class="pane list"><MessageList /></div>
+    <div class="pane reader"><Reader /></div>
+  </main>
+
+  {#if app.dialog?.kind === 'compose'}
+    <Compose seed={app.dialog.seed} />
+  {:else if app.dialog?.kind === 'addAccount'}
+    <AddAccount />
+  {:else if editing}
+    {#key editing.id}<AccountDialog account={editing} />{/key}
+  {:else if app.dialog?.kind === 'settings'}
+    <SettingsDialog tab={app.dialog.tab} />
+  {:else if app.dialog?.kind === 'totp'}
+    <TotpDialog />
+  {:else if app.dialog?.kind === 'move'}
+    <MoveDialog {...app.dialog} />
   {/if}
-</main>
+{/if}
+{#if !app.dialog}<Toasts />{/if}
+<Question />
 
 <style>
-  main {
-    max-width: 40rem;
+  .failed {
+    max-width: 480px;
     margin: 0 auto;
-    padding: calc(2rem + env(safe-area-inset-top)) 1.5rem 2rem;
+    padding: 12vh 20px;
   }
 
-  h1 {
-    font-size: 1.25rem;
+  .panes {
+    display: grid;
+    grid-template-columns: 232px minmax(280px, 360px) 1fr;
+    height: 100%;
   }
 
-  .muted {
-    color: var(--muted);
+  .pane {
+    display: grid;
+    grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+    min-width: 0;
+    min-height: 0;
   }
 
-  .error {
-    color: var(--danger);
+  .list,
+  .reader {
+    border-left: 1px solid var(--border);
+    background: var(--surface);
+  }
+
+  @media (max-width: 980px) {
+    .panes {
+      grid-template-columns: 190px minmax(240px, 300px) 1fr;
+    }
+  }
+
+  /* 窄窗口和手机一次只显示一栏。 */
+  @media (max-width: 760px) {
+    .panes {
+      grid-template-columns: 1fr;
+    }
+
+    .pane {
+      border: 0;
+    }
+
+    .panes.folders .pane:not(.side),
+    .panes.list .pane:not(.list),
+    .panes.reader .pane:not(.reader) {
+      display: none;
+    }
   }
 </style>

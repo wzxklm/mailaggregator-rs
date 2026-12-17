@@ -24,6 +24,8 @@ const MAX_IMAGE: usize = 10 * 1024 * 1024;
 pub struct MessageView {
     pub detail: MessageDetail,
     pub body: Sanitized,
+    /// 正文是网页格式，而不是由纯文本转换而来。
+    pub is_html: bool,
 }
 
 impl Engine {
@@ -48,12 +50,11 @@ impl Engine {
         let mut detail = self.load_message(id).await?;
         let body = detail.body.take().unwrap_or_default();
         // 净化大邮件需要较长时间，不能占用网络任务的线程。
-        let body = tokio::task::spawn_blocking(move || match (body.html, body.text) {
-            (Some(html), _) if !html.trim().is_empty() => sanitize(&html),
-            (_, text) => from_text(&text.unwrap_or_default()),
-        })
-        .await
-        .map_err(|_| EngineError::Interrupted)?;
+        let sanitized = tokio::task::spawn_blocking(move || match (body.html, body.text) {
+            (Some(html), _) if !html.trim().is_empty() => (sanitize(&html), true),
+            (_, text) => (from_text(&text.unwrap_or_default()), false),
+        });
+        let (body, is_html) = sanitized.await.map_err(|_| EngineError::Interrupted)?;
         // 标为内嵌却没有在正文中出现的图片，仍要让用户看到。
         for attachment in &mut detail.attachments {
             attachment.inline &= attachment.content_id.as_ref().is_some_and(|id| {
@@ -62,7 +63,11 @@ impl Engine {
                     .any(|r| matches!(r, Resource::Embedded(used) if used == id))
             });
         }
-        Ok(MessageView { detail, body })
+        Ok(MessageView {
+            detail,
+            body,
+            is_html,
+        })
     }
 
     pub(crate) async fn load_message(&self, id: i64) -> Result<MessageDetail, EngineError> {

@@ -46,6 +46,7 @@ pub use event::{AccountState, Event, Problem};
 pub use read::{MessageView, image_type};
 pub use totp::{Algorithm, TotpCode, TotpConfig};
 
+pub use base64;
 pub use ma_mail;
 pub use ma_net;
 pub use ma_store;

@@ -2,17 +2,30 @@
 
 #[cfg(target_os = "android")]
 mod android;
+mod commands;
 mod core;
+mod error;
+mod logging;
 mod mailview;
+mod notify;
+mod prefs;
+mod render;
 mod self_test;
+#[cfg(desktop)]
+mod tray;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
-use ma_engine::VaultStatus;
-use mailview::{Access, Mailview};
+use ma_engine::{Event, image_type};
+use mailview::{Access, Mailview, Reply, Source};
+use prefs::Session;
 use self_test::SelfTest;
 use serde::Serialize;
-use tauri::{AppHandle, Manager, State, Url, WebviewUrl, WebviewWindowBuilder};
+use tauri::{
+    AppHandle, Emitter, Manager, State, Url, WebviewUrl, WebviewWindowBuilder, http::Response,
+};
+use tauri_plugin_opener::OpenerExt;
+use tokio::sync::broadcast::error::RecvError;
 
 const MAIN: &str = "main";
 
@@ -20,27 +33,9 @@ struct DataDir(PathBuf);
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-struct Status {
-    vault: VaultStatus,
-    self_test: bool,
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
 struct SelfTestPage {
     url: String,
     link_url: String,
-}
-
-#[tauri::command]
-async fn status(data_dir: State<'_, DataDir>) -> Result<Status, String> {
-    let engine = core::engine(data_dir.0.clone())
-        .await
-        .map_err(|err| err.to_string())?;
-    Ok(Status {
-        vault: engine.vault_status(),
-        self_test: self_test::enabled(&data_dir.0),
-    })
 }
 
 #[tauri::command]
@@ -105,38 +100,207 @@ fn allow_navigation(app: &AppHandle, url: &Url) -> bool {
         || (cfg!(debug_assertions) && host == "localhost" && url.port() == Some(1420))
 }
 
+/// 打开邮件中的链接。`mailto:` 在应用内写信，其余交给系统浏览器。
 fn open_link(app: &AppHandle, target: Url) {
-    app.state::<SelfTest>().record(Access::Open(target));
+    let test = app.state::<SelfTest>();
+    test.record(Access::Open(target.clone()));
+    if test.is_active() {
+        return;
+    }
+    if target.scheme() == "mailto" {
+        let _ = app.emit_to(MAIN, "compose", target.as_str());
+    } else {
+        open_browser(app, &target);
+    }
+}
+
+fn open_browser(app: &AppHandle, url: &Url) {
+    if let Err(err) = app.opener().open_url(url.as_str(), None::<&str>) {
+        tracing::warn!(%err, "无法打开系统浏览器");
+        let _ = app.emit_to(MAIN, "browser-failed", url.as_str());
+    }
+}
+
+fn show_main(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window(MAIN) {
+        #[cfg(desktop)]
+        {
+            let _ = window.unminimize();
+        }
+        let _ = window.show();
+        let _ = window.set_focus();
+    }
+}
+
+#[cfg(desktop)]
+fn sync_all(app: &AppHandle) {
+    let dir = app.state::<DataDir>().0.clone();
+    tauri::async_runtime::spawn(async move {
+        let Ok(engine) = core::engine(dir).await else {
+            return;
+        };
+        for account in engine.accounts().await.unwrap_or_default() {
+            if account.settings.enabled {
+                // 结果通过账号状态显示。
+                tauri::async_runtime::spawn(async move { engine.sync_account(account.id).await });
+            }
+        }
+    });
+}
+
+/// 加载正文引用的图片。失败时返回 404，正文显示为缺图。
+async fn load_image(data_dir: PathBuf, source: Source) -> Response<Vec<u8>> {
+    let load = async {
+        let engine = core::engine(data_dir).await.ok()?;
+        match source {
+            Source::Ready(image) => Some((image.content_type, image.bytes)),
+            Source::Embedded(id) => {
+                let bytes = engine.download(id).await.ok()?;
+                Some((image_type(&bytes)?, bytes))
+            }
+            Source::Remote { account, url } => engine.remote_image(account, &url).await.ok(),
+        }
+    };
+    match load.await {
+        Some((content_type, bytes)) => mailview::image_response(content_type, bytes),
+        None => mailview::not_found(),
+    }
+}
+
+/// 打开核心并开始后台同步，把事件转发给界面和通知。
+async fn start(app: AppHandle) {
+    let dir = app.state::<DataDir>().0.clone();
+    let engine = match core::engine(dir.clone()).await {
+        Ok(engine) => engine,
+        Err(err) => {
+            // 界面会在查询状态时得到同样的错误。
+            tracing::error!(error = %err.describe(), "核心无法启动");
+            return;
+        }
+    };
+    if let Ok(prefs) = engine.setting::<prefs::Preferences>(prefs::KEY).await {
+        logging::set_verbose(prefs.verbose_log);
+        app.state::<Session>().set_prefs(prefs);
+    }
+    let mut events = engine.subscribe();
+    if !self_test::enabled(&dir) {
+        engine.set_live(true);
+    }
+    loop {
+        match events.recv().await {
+            Ok(event) => {
+                if let Event::NewMail { messages, .. } = &event {
+                    notify::new_mail(&app, messages);
+                }
+                let _ = app.emit_to(MAIN, "engine", &event);
+            }
+            // 事件过多时丢失了一部分，让界面整体刷新。
+            Err(RecvError::Lagged(_)) => drop(app.emit_to(MAIN, "refresh", ())),
+            Err(RecvError::Closed) => return,
+        }
+    }
+}
+
+fn log_dir(data_dir: &Path) -> PathBuf {
+    data_dir.join("logs")
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    init_logging();
-    let app = tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    // 必须最先注册，第二个实例才会在做其他事情之前退出。
+    #[cfg(desktop)]
+    let builder = builder
+        .plugin(tauri_plugin_single_instance::init(|app, _, _| {
+            show_main(app)
+        }))
+        .manage(tray::Tray::default());
+    let app = builder
+        .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_fs::init())
+        .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_clipboard_manager::init())
         .manage(Mailview::default())
         .manage(SelfTest::default())
-        .register_uri_scheme_protocol(mailview::SCHEME, |ctx, request| {
+        .manage(Session::default())
+        .register_asynchronous_uri_scheme_protocol(mailview::SCHEME, |ctx, request, responder| {
             if ctx.webview_label() != MAIN {
-                return mailview::forbidden();
+                return responder.respond(mailview::forbidden());
             }
             let app = ctx.app_handle();
-            let (access, response) = app.state::<Mailview>().handle(&request);
+            let (access, reply) = app.state::<Mailview>().handle(&request);
             match access {
                 Access::Open(target) => open_link(app, target),
                 other => app.state::<SelfTest>().record(other),
             }
-            response
+            match reply {
+                Reply::Now(response) => responder.respond(response),
+                Reply::Load(source) => {
+                    let dir = app.state::<DataDir>().0.clone();
+                    tauri::async_runtime::spawn(async move {
+                        responder.respond(load_image(dir, source).await);
+                    });
+                }
+            }
         })
         .invoke_handler(tauri::generate_handler![
-            status,
             self_test_page,
-            self_test_finish
+            self_test_finish,
+            commands::status,
+            commands::unlock,
+            commands::unlock_with_passphrase,
+            commands::create_passphrase,
+            commands::use_session_only,
+            commands::reset_vault,
+            commands::accounts,
+            commands::account_states,
+            commands::discover,
+            commands::oauth_option,
+            commands::add_with_password,
+            commands::add_with_oauth,
+            commands::reauthorize,
+            commands::cancel_authorization,
+            commands::change_password,
+            commands::update_account,
+            commands::set_account_enabled,
+            commands::delete_account,
+            commands::check_smtp,
+            commands::folders,
+            commands::messages,
+            commands::sync_account,
+            commands::sync_folder,
+            commands::load_older,
+            commands::network_changed,
+            commands::open_message,
+            commands::set_read,
+            commands::set_flagged,
+            commands::move_messages,
+            commands::delete_messages,
+            commands::save_attachment,
+            commands::pick_files,
+            commands::drop_file,
+            commands::prepare_reply,
+            commands::send,
+            commands::ai_settings,
+            commands::save_ai_settings,
+            commands::ask_ai,
+            commands::totp_codes,
+            commands::add_totp,
+            commands::import_totp,
+            commands::update_totp,
+            commands::delete_totp,
+            commands::copy_secret,
+            commands::save_preferences,
+            commands::set_locale,
+            commands::open_log_folder,
         ])
         .setup(|app| {
             #[cfg(target_os = "android")]
             let data_dir = android::data_dir()?;
             #[cfg(not(target_os = "android"))]
             let data_dir = core::data_dir(app.path().app_data_dir()?);
+            logging::init(&log_dir(&data_dir));
             app.manage(DataDir(data_dir));
 
             let handle = app.handle().clone();
@@ -147,12 +311,22 @@ pub fn run() {
             let window = window
                 .title("MailAggregator")
                 .inner_size(1180.0, 760.0)
-                .min_inner_size(720.0, 480.0);
+                .min_inner_size(480.0, 480.0);
             window.build()?;
+
+            notify::init(app.handle());
+            #[cfg(desktop)]
+            if let Err(err) = tray::init(app.handle()) {
+                tracing::warn!(%err, "无法创建托盘图标");
+            }
+            tauri::async_runtime::spawn(start(app.handle().clone()));
             Ok(())
         })
         .build(tauri::generate_context!());
     match app {
+        #[cfg(desktop)]
+        Ok(app) => app.run(on_event),
+        #[cfg(mobile)]
         Ok(app) => app.run(|_, _| {}),
         Err(err) => {
             tracing::error!(%err, "应用无法启动");
@@ -162,16 +336,38 @@ pub fn run() {
     }
 }
 
-fn init_logging() {
-    // 只输出自身模块的日志：协议库的 trace 日志包含原始命令。
-    #[cfg(not(target_os = "android"))]
-    {
-        use tracing_subscriber::{filter::Targets, prelude::*};
-        let filter = Targets::new()
-            .with_target("mailaggregator_lib", tracing::Level::INFO)
-            .with_target("ma_engine", tracing::Level::INFO)
-            .with_target("ma_store", tracing::Level::INFO);
-        let layer = tracing_subscriber::fmt::layer().with_filter(filter);
-        let _ = tracing_subscriber::registry().with(layer).try_init();
+#[cfg(desktop)]
+fn on_event(app: &AppHandle, event: tauri::RunEvent) {
+    use tauri::RunEvent;
+
+    match event {
+        RunEvent::WindowEvent {
+            label,
+            event: tauri::WindowEvent::CloseRequested { api, .. },
+            ..
+        } if label == MAIN => {
+            let stay = app.state::<Session>().prefs().close_to_tray
+                && app.state::<tray::Tray>().is_visible();
+            if stay && let Some(window) = app.get_webview_window(MAIN) {
+                api.prevent_close();
+                let _ = window.hide();
+            }
+        }
+        #[cfg(target_os = "macos")]
+        RunEvent::Reopen { .. } => show_main(app),
+        // 刚刷新的令牌可能还没有写入磁盘。
+        RunEvent::Exit => {
+            let dir = app.state::<DataDir>().0.clone();
+            tauri::async_runtime::block_on(async {
+                let stop = async {
+                    if let Ok(engine) = core::engine(dir).await {
+                        engine.shutdown().await;
+                    }
+                };
+                let limit = std::time::Duration::from_secs(5);
+                let _ = tokio::time::timeout(limit, stop).await;
+            });
+        }
+        _ => {}
     }
 }

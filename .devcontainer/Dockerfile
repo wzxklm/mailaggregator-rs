@@ -105,6 +105,7 @@ RUN --mount=type=cache,target=/var/cache/apt \
     fluxbox \
     xterm \
     xfonts-base \
+    fonts-noto-cjk \
     x11-utils \
     libegl1 \
     libglu1-mesa \
