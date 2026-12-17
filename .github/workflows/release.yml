@@ -1,7 +1,7 @@
 name: Release
 
 # 推送 v1.2.3 形式的标签后，构建四端安装包并创建草稿版本，检查后手动发布。
-# 手动运行时只构建，不创建版本。
+# 推送 release/ 开头的分支或手动运行时，只构建和检查，不创建版本。
 #
 # 以下密钥全部可选，没有配置时跳过对应的签名：
 #   APPLE_CERTIFICATE（base64 的 .p12）、APPLE_CERTIFICATE_PASSWORD、
@@ -11,6 +11,7 @@ name: Release
 on:
   push:
     tags: ['v*']
+    branches: ['release/**']
   workflow_dispatch:
 
 permissions:

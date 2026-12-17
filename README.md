@@ -46,8 +46,9 @@ npx tauri build
 ## 发布
 
 1. 修改 `Cargo.toml` 中的 `version`，这是唯一的版本号。
-2. 推送同名标签，例如 `v0.1.0`。
-3. GitHub Actions 构建并检查各平台安装包，然后创建草稿版本。确认后手动发布。
+2. 可选：推送 `release/` 开头的分支，只构建和检查安装包，不创建版本。
+3. 推送同名标签，例如 `v0.1.0`。
+4. GitHub Actions 构建并检查各平台安装包，然后创建草稿版本。确认后手动发布。
 
 签名证书是可选的，所需的仓库密钥见 [`release.yml`](.github/workflows/release.yml) 开头。Android 密钥丢失后无法再更新已安装的应用，请妥善备份。
 
