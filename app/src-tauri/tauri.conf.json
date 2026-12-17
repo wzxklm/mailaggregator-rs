@@ -1,7 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "MailAggregator",
-  "version": "0.1.0",
   "identifier": "io.github.wzxklm.mailaggregator",
   "build": {
     "beforeDevCommand": "npm run dev",

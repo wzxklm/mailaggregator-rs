@@ -1,0 +1,250 @@
+name: Release
+
+# 推送 v1.2.3 形式的标签后，构建四端安装包并创建草稿版本，检查后手动发布。
+# 手动运行时只构建，不创建版本。
+#
+# 以下密钥全部可选，没有配置时跳过对应的签名：
+#   APPLE_CERTIFICATE（base64 的 .p12）、APPLE_CERTIFICATE_PASSWORD、
+#   APPLE_ID、APPLE_PASSWORD（应用专用密码）、APPLE_TEAM_ID（公证）
+#   WINDOWS_CERTIFICATE（base64 的 .pfx）、WINDOWS_CERTIFICATE_PASSWORD
+#   ANDROID_KEYSTORE（base64）、ANDROID_KEYSTORE_PASSWORD、ANDROID_KEY_ALIAS
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  version:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - name: Tag must match the version in Cargo.toml
+        if: github.ref_type == 'tag'
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          version=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "mailaggregator").version')
+          [[ $TAG == "v$version" ]] || { echo "标签 $TAG 与版本 $version 不一致" >&2; exit 1; }
+
+  desktop:
+    needs: version
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # 使用较旧的系统构建，以兼容更多发行版。
+          - { os: ubuntu-22.04, target: x86_64-unknown-linux-gnu, bundles: 'deb,appimage' }
+          - { os: windows-2025, target: x86_64-pc-windows-msvc, bundles: nsis }
+          - { os: macos-26, target: aarch64-apple-darwin, bundles: dmg }
+          - { os: macos-26, target: x86_64-apple-darwin, bundles: dmg }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 75
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Linux dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev \
+            libxdo-dev libssl-dev libdbus-1-dev xdg-utils libfuse2 xvfb gnome-keyring dbus-x11
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - run: rustup target add ${{ matrix.target }}
+      - name: Apple signing
+        if: runner.os == 'macOS'
+        env:
+          CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          ID: ${{ secrets.APPLE_ID }}
+          PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          # 空的环境变量也会被当作已配置，因此只导出有值的。
+          if [[ -z $CERTIFICATE ]]; then echo "未配置证书，使用临时签名"; exit 0; fi
+          {
+            echo "APPLE_CERTIFICATE=$(tr -d '\n' <<<"$CERTIFICATE")"
+            echo "APPLE_CERTIFICATE_PASSWORD=$CERTIFICATE_PASSWORD"
+            echo 'SIGNING_CONFIG={"bundle":{"macOS":{"signingIdentity":null}}}'
+          } >>"$GITHUB_ENV"
+          if [[ -n $ID ]]; then
+            { echo "APPLE_ID=$ID"; echo "APPLE_PASSWORD=$PASSWORD"; echo "APPLE_TEAM_ID=$TEAM_ID"; } >>"$GITHUB_ENV"
+          fi
+      - name: Windows signing
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
+          CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+        run: |
+          if (-not $env:CERTIFICATE) { Write-Output '未配置证书，不签名'; exit 0 }
+          $file = Join-Path $env:RUNNER_TEMP 'certificate.pfx'
+          [IO.File]::WriteAllBytes($file, [Convert]::FromBase64String($env:CERTIFICATE))
+          $password = ConvertTo-SecureString $env:CERTIFICATE_PASSWORD -AsPlainText -Force
+          $cert = Import-PfxCertificate -FilePath $file -CertStoreLocation Cert:\CurrentUser\My -Password $password
+          Remove-Item $file
+          $config = @{ bundle = @{ windows = @{
+            certificateThumbprint = $cert.Thumbprint
+            digestAlgorithm = 'sha256'
+            timestampUrl = 'http://timestamp.digicert.com'
+          } } } | ConvertTo-Json -Depth 5 -Compress
+          "SIGNING_CONFIG=$config" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
+      - name: Build
+        working-directory: app
+        run: |
+          npm ci
+          empty='{}'
+          npx tauri build --ci --target ${{ matrix.target }} --bundles ${{ matrix.bundles }} \
+            --config "${SIGNING_CONFIG:-$empty}"
+      - name: Collect
+        run: |
+          mkdir -p "$RUNNER_TEMP/packages"
+          find "target/${{ matrix.target }}/release/bundle" -type f \
+            \( -name '*.deb' -o -name '*.AppImage' -o -name '*-setup.exe' -o -name '*.dmg' \) \
+            -exec cp {} "$RUNNER_TEMP/packages/" \;
+          ls -l "$RUNNER_TEMP/packages"
+      # 检查安装后的程序，而不是编译目录中的程序：缺少文件或依赖只有这时才会暴露。
+      - name: Test the packages (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          cd "$RUNNER_TEMP/packages"
+          sudo apt-get install -y ./*.deb
+          cd "$GITHUB_WORKSPACE"
+          xvfb-run -a scripts/with-keyring.sh scripts/self-test.sh /usr/bin/mailaggregator
+          chmod +x "$RUNNER_TEMP"/packages/*.AppImage
+          xvfb-run -a scripts/with-keyring.sh scripts/self-test.sh "$(ls "$RUNNER_TEMP"/packages/*.AppImage)"
+      - name: Test the package (Windows)
+        if: runner.os == 'Windows'
+        run: |
+          installer=$(cygpath -w "$(ls "$RUNNER_TEMP"/packages/*-setup.exe)")
+          INSTALLER=$installer powershell -Command 'Start-Process -Wait -FilePath $env:INSTALLER -ArgumentList "/S"'
+          scripts/self-test.sh "$(cygpath "$LOCALAPPDATA")/MailAggregator/mailaggregator.exe"
+      - name: Test the package (macOS)
+        if: runner.os == 'macOS' && matrix.target == 'aarch64-apple-darwin'
+        run: |
+          hdiutil attach -nobrowse -mountpoint "$RUNNER_TEMP/dmg" "$RUNNER_TEMP"/packages/*.dmg
+          cp -R "$RUNNER_TEMP/dmg/MailAggregator.app" "$RUNNER_TEMP/"
+          hdiutil detach "$RUNNER_TEMP/dmg"
+          codesign --verify --deep --strict "$RUNNER_TEMP/MailAggregator.app"
+          scripts/self-test.sh "$RUNNER_TEMP/MailAggregator.app/Contents/MacOS/mailaggregator"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.target }}
+          path: ${{ runner.temp }}/packages
+          if-no-files-found: error
+
+  android:
+    needs: version
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    env:
+      NDK_VERSION: 29.0.13846066
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: Install NDK and Rust targets
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;$NDK_VERSION" >/dev/null
+          echo "NDK_HOME=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
+          rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
+      - name: Signing key
+        env:
+          KEYSTORE: ${{ secrets.ANDROID_KEYSTORE }}
+          PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: |
+          store=$RUNNER_TEMP/release.keystore
+          if [[ -n $KEYSTORE ]]; then
+            base64 -d <<<"$KEYSTORE" >"$store"
+            echo "APK_SUFFIX=" >>"$GITHUB_ENV"
+          else
+            # 未签名的 APK 无法安装。临时密钥每次不同，安装新版本前必须先卸载。
+            PASSWORD=$(openssl rand -hex 16) ALIAS=temporary
+            keytool -genkeypair -keystore "$store" -storepass "$PASSWORD" -alias "$ALIAS" \
+              -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=temporary"
+            echo "APK_SUFFIX=-temporary-key" >>"$GITHUB_ENV"
+          fi
+          printf 'storeFile=%s\npassword=%s\nkeyAlias=%s\n' "$store" "$PASSWORD" "$ALIAS" \
+            >app/src-tauri/gen/android/keystore.properties
+      - name: Build
+        working-directory: app
+        run: |
+          npm ci
+          npx tauri android build --apk --ci --target aarch64 armv7 x86_64
+      - name: Collect
+        run: |
+          version=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "mailaggregator").version')
+          mkdir -p "$RUNNER_TEMP/packages"
+          package=$RUNNER_TEMP/packages/MailAggregator_${version}_android$APK_SUFFIX.apk
+          cp "$(find app/src-tauri/gen/android/app/build/outputs/apk -name '*.apk')" "$package"
+          "$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/apksigner" verify --print-certs "$package"
+          echo "PACKAGE=$package" >>"$GITHUB_ENV"
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      # 发布版经过代码压缩，可能误删由 Rust 或系统按名称调用的类。
+      - name: Start the package on an emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          script: scripts/android-smoke.sh "$PACKAGE" "$RUNNER_TEMP/screenshots"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: screenshots
+          path: ${{ runner.temp }}/screenshots
+      - uses: actions/upload-artifact@v7
+        with:
+          name: android
+          path: ${{ runner.temp }}/packages
+          if-no-files-found: error
+
+  publish:
+    if: github.ref_type == 'tag'
+    needs: [desktop, android]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: packages
+      - name: Create a draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          rm -rf packages/screenshots
+          mkdir files && find packages -type f -exec mv {} files/ \;
+          (cd files && sha256sum * >SHA256SUMS && cat SHA256SUMS)
+          gh release create "$TAG" files/* --repo "$GITHUB_REPOSITORY" --draft --verify-tag --title "$TAG" --generate-notes
