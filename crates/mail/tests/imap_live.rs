@@ -5,10 +5,12 @@
 
 use std::time::Duration;
 
+#[cfg(target_os = "linux")]
+use ma_mail::imap::{Flag, Removal};
 use ma_mail::{
     Contact,
     compose::{Attachment, Outgoing},
-    imap::{Credentials, Flag, IdleOutcome, IdleStop, ImapConfig, ImapError, ImapSession, Removal},
+    imap::{Credentials, IdleOutcome, IdleStop, ImapConfig, ImapError, ImapSession},
     mime,
     smtp::{SmtpConfig, SmtpSession},
 };
