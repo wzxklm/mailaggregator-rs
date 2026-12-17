@@ -34,7 +34,7 @@ cd app && npx tauri build --debug --no-bundle
 scripts/with-keyring.sh scripts/self-test.sh target/debug/mailaggregator   # 真实窗口自检
 ```
 
-本地没有 Android SDK、Windows 和 macOS，这些平台由 GitHub Actions（`.github/workflows/ci.yml`）编译和测试。
+本地没有 Android SDK、Windows 和 macOS，这些平台由 GitHub Actions（`.github/workflows/ci.yml`）编译和测试。先在开发分支上运行 `gh workflow run ci.yml --ref <分支>`，通过后快进合并到 `main`；已通过的提交在 `main` 上会自动跳过。
 
 # 开发环境
 

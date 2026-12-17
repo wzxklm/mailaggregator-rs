@@ -18,7 +18,32 @@ env:
   CARGO_INCREMENTAL: 0
 
 jobs:
+  # 合并到 main 的提交通常已在开发分支上测试过，同一提交不再重复测试。
+  # 手动运行时总是完整测试。
+  check:
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+    outputs:
+      tested: ${{ steps.find.outputs.tested }}
+    steps:
+      - id: find
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.sha }}
+        run: |
+          # 查询失败时照常测试，不能因此跳过。
+          url=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$SHA&status=success&per_page=1" \
+            --jq '.workflow_runs[0].html_url // empty') || url=
+          if [[ $url == https://* ]]; then
+            echo "tested=true" >>"$GITHUB_OUTPUT"
+            echo "此提交已通过测试，跳过：$url" | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+
   desktop:
+    needs: check
+    if: needs.check.outputs.tested != 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -81,6 +106,8 @@ jobs:
         run: scripts/self-test.sh target/debug/mailaggregator${{ runner.os == 'Windows' && '.exe' || '' }}
 
   android:
+    needs: check
+    if: needs.check.outputs.tested != 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 75
     env:
