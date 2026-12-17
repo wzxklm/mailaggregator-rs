@@ -20,10 +20,12 @@
 
 | 系统 | 文件 | 说明 |
 |---|---|---|
-| Windows 10/11 | `*-setup.exe` | 没有购买代码签名证书时，SmartScreen 会提示风险 |
-| macOS 11 以上 | `*.dmg`（`aarch64` 为 Apple 芯片，`x64` 为 Intel） | 没有公证时，需在“系统设置 → 隐私与安全性”中允许打开 |
+| Windows 10/11 | `*-setup.exe` | 没有代码签名证书，SmartScreen 会提示风险，需选择“更多信息 → 仍要运行” |
+| macOS 11 以上 | `*.dmg`（`aarch64` 为 Apple 芯片，`x64` 为 Intel） | 没有经过苹果公证，需在“系统设置 → 隐私与安全性”中允许打开 |
 | Linux | `*.deb` 或 `*.AppImage` | 需要 glibc 2.35 以上。没有 Secret Service 时，可以改用主密码 |
-| Android 7 以上 | `*.apk` | 文件名带 `temporary-key` 的是临时签名，更新前必须先卸载 |
+| Android 7 以上 | `*.apk` | 需允许安装未知来源的应用 |
+
+每个版本附有 `SHA256SUMS` 用于校验。APK 签名证书的 SHA-256 为 `fa6ebb7e7413c01832b8d39a6303359e6e75129f0c53544e458049ed2b178aa1`。
 
 Android 默认约每 15 分钟检查一次新邮件。需要立即收到通知时，在设置中开启“实时接收新邮件”。部分国产系统会强制清理后台，还需要允许自启动并关闭电池优化。
 
@@ -50,7 +52,7 @@ npx tauri build
 3. 推送同名标签，例如 `v0.1.0`。
 4. GitHub Actions 构建并检查各平台安装包，然后创建草稿版本。确认后手动发布。
 
-签名证书是可选的，所需的仓库密钥见 [`release.yml`](.github/workflows/release.yml) 开头。Android 密钥丢失后无法再更新已安装的应用，请妥善备份。
+Windows 和 macOS 的签名证书是可选的，Android 签名密钥在推送标签时必须配置，所需的仓库密钥见 [`release.yml`](.github/workflows/release.yml) 开头。Android 密钥丢失后无法再更新已安装的应用，请妥善备份。
 
 ## 许可证
 

@@ -12,3 +12,4 @@ keystore.properties
 /app/playwright-report/
 .DS_Store
 /app/src-tauri/gen/schemas/
+/.secrets/

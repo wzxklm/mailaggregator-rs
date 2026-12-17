@@ -3,7 +3,8 @@ name: Release
 # 推送 v1.2.3 形式的标签后，构建四端安装包并创建草稿版本，检查后手动发布。
 # 推送 release/ 开头的分支或手动运行时，只构建和检查，不创建版本。
 #
-# 以下密钥全部可选，没有配置时跳过对应的签名：
+# 以下密钥除 ANDROID_ 开头的以外都可选，没有配置时跳过对应的签名。
+# ANDROID_ 开头的在推送标签时必须配置，其余时候改用临时密钥：
 #   APPLE_CERTIFICATE（base64 的 .p12）、APPLE_CERTIFICATE_PASSWORD、
 #   APPLE_ID、APPLE_PASSWORD（应用专用密码）、APPLE_TEAM_ID（公证）
 #   WINDOWS_CERTIFICATE（base64 的 .pfx）、WINDOWS_CERTIFICATE_PASSWORD
@@ -184,6 +185,9 @@ jobs:
           if [[ -n $KEYSTORE ]]; then
             base64 -d <<<"$KEYSTORE" >"$store"
             echo "APK_SUFFIX=" >>"$GITHUB_ENV"
+          elif [[ $GITHUB_REF_TYPE == tag ]]; then
+            echo "正式版本必须使用固定密钥，否则用户无法更新" >&2
+            exit 1
           else
             # 未签名的 APK 无法安装。临时密钥每次不同，安装新版本前必须先卸载。
             PASSWORD=$(openssl rand -hex 16) ALIAS=temporary
