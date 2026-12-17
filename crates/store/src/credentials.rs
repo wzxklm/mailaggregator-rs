@@ -118,9 +118,17 @@ mod tests {
         .await
         .unwrap();
         drop(db);
-        for entry in std::fs::read_dir(dir.path()).unwrap() {
-            let bytes = std::fs::read(entry.unwrap().path()).unwrap();
-            assert!(!bytes.windows(12).any(|w| w == b"plain-secret"));
+        // 数据库在写线程中关闭，日志合并完成后才会消失。
+        let wal = dir.path().join("t.db-wal");
+        for _ in 0..100 {
+            if !wal.exists() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
         }
+        assert!(!wal.exists());
+        let bytes = std::fs::read(&path).unwrap();
+        assert!(bytes.windows(13).any(|w| w == b"b@example.com"));
+        assert!(!bytes.windows(12).any(|w| w == b"plain-secret"));
     }
 }
