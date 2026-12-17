@@ -50,17 +50,10 @@ pub fn init(app: &AppHandle) -> tauri::Result<()> {
     }
     builder.build(app)?;
 
-    let handle = app.clone();
-    tauri::async_runtime::spawn(async move {
-        let visible = has_host().await;
-        handle
-            .state::<Tray>()
-            .visible
-            .store(visible, Ordering::Relaxed);
-        if !visible {
-            tracing::info!("桌面环境没有托盘，关闭窗口时将直接退出");
-        }
-    });
+    #[cfg(target_os = "linux")]
+    tauri::async_runtime::spawn(watch_host(app.clone()));
+    #[cfg(not(target_os = "linux"))]
+    set_visible(app, true);
     Ok(())
 }
 
@@ -90,19 +83,41 @@ fn menu(app: &AppHandle, locale: Locale) -> tauri::Result<Menu<tauri::Wry>> {
     )
 }
 
-/// 部分 Linux 桌面（例如未装扩展的 GNOME）不显示托盘图标。
-#[cfg(target_os = "linux")]
-async fn has_host() -> bool {
-    let check = async {
-        let connection = zbus::Connection::session().await.ok()?;
-        let bus = zbus::fdo::DBusProxy::new(&connection).await.ok()?;
-        let name = "org.kde.StatusNotifierWatcher".try_into().ok()?;
-        bus.name_has_owner(name).await.ok()
-    };
-    check.await.unwrap_or(false)
+fn set_visible(app: &AppHandle, visible: bool) {
+    let before = app.state::<Tray>().visible.swap(visible, Ordering::Relaxed);
+    if before && !visible {
+        // 托盘消失后，隐藏的窗口就无法再打开。
+        crate::show_main(app);
+    }
 }
 
-#[cfg(not(target_os = "linux"))]
-async fn has_host() -> bool {
-    true
+/// 部分 Linux 桌面（例如未装扩展的 GNOME）不显示托盘图标，
+/// 托盘也可能在应用启动之后才出现，或者中途消失。
+#[cfg(target_os = "linux")]
+async fn watch_host(app: AppHandle) {
+    use futures_util::StreamExt;
+
+    const WATCHER: &str = "org.kde.StatusNotifierWatcher";
+    let watch = async {
+        let connection = zbus::Connection::session().await?;
+        let bus = zbus::fdo::DBusProxy::new(&connection).await?;
+        // 先订阅再查询，避免漏掉两者之间的变化。
+        let mut changes = bus
+            .receive_name_owner_changed_with_args(&[(0, WATCHER)])
+            .await?;
+        let present = bus.name_has_owner(WATCHER.try_into()?).await?;
+        if !present {
+            tracing::info!("桌面环境没有托盘，关闭窗口时将直接退出");
+        }
+        set_visible(&app, present);
+        while let Some(change) = changes.next().await {
+            set_visible(&app, change.args()?.new_owner().is_some());
+        }
+        Ok::<_, zbus::Error>(())
+    };
+    if let Err(err) = watch.await {
+        tracing::warn!(%err, "无法得知托盘是否可用");
+    }
+    // 连接中断后状态未知，按没有托盘处理。
+    set_visible(&app, false);
 }

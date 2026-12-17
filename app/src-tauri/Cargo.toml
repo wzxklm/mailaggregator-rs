@@ -39,6 +39,7 @@ tauri = { version = "~2.13.1", features = ["tray-icon", "linux-ksni"] }
 tauri-plugin-single-instance = "2"
 
 [target.'cfg(target_os = "linux")'.dependencies]
+futures-util.workspace = true
 zbus = "5"
 
 [lints]
