@@ -148,6 +148,71 @@ pub fn html_text(html: &str) -> String {
     html_to_text(html)
 }
 
+/// 从整封原文中解析出的内容，用于服务器给不出结构的邮件。
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct RawMessage {
+    pub text: Option<String>,
+    pub html: Option<String>,
+    /// `path` 为附件序号，用于 [`raw_attachment`]；`size` 是解码后的大小。
+    pub attachments: Vec<Part>,
+}
+
+pub fn parse_message(raw: &[u8]) -> RawMessage {
+    let Some(message) = MessageParser::default().parse(raw) else {
+        return RawMessage::default();
+    };
+    let kind = |part: &mail_parser::MessagePart<'_>| {
+        part.content_type()
+            .map_or_else(String::new, |t| {
+                format!("{}/{}", t.ctype(), t.subtype().unwrap_or_default())
+            })
+            .to_ascii_lowercase()
+    };
+    let join = |parts: Vec<String>| (!parts.is_empty()).then(|| parts.join("\n"));
+    let text = message
+        .text_body()
+        .filter(|part| kind(part) != "text/html")
+        .filter_map(|part| part.text().map(|text| text.into_owned()))
+        .collect();
+    let html = message
+        .html_body()
+        .filter(|part| kind(part) == "text/html")
+        .filter_map(|part| part.text().map(|text| text.into_owned()))
+        .collect();
+    let attachments = message
+        .attachments()
+        .enumerate()
+        .map(|(index, part)| {
+            let content_type = Some(kind(&part))
+                .filter(|kind| kind.len() > 1)
+                .unwrap_or_else(|| "application/octet-stream".into());
+            Part {
+                path: index.to_string(),
+                content_type,
+                size: u32::try_from(part.decoded_len()).unwrap_or(u32::MAX),
+                file_name: part.attachment_name().map(clean),
+                content_id: part
+                    .content_id()
+                    .map(|id| id.trim_matches(['<', '>']).to_owned()),
+                attachment: part.is_attachment(),
+                ..Default::default()
+            }
+        })
+        .collect();
+    RawMessage {
+        text: join(text),
+        html: join(html),
+        attachments,
+    }
+}
+
+/// 取出 [`parse_message`] 列出的附件。
+pub fn raw_attachment(raw: &[u8], index: usize) -> Option<Vec<u8>> {
+    let message = MessageParser::default().parse(raw)?;
+    let part = message.attachments().nth(index)?;
+    Some(part.decoded().into_owned())
+}
+
 /// 邮件头本应是 ASCII 或 UTF-8，老旧客户端会直接写 GBK。
 fn to_utf8(raw: &[u8]) -> std::borrow::Cow<'_, [u8]> {
     if std::str::from_utf8(raw).is_ok() {
@@ -168,6 +233,33 @@ fn clean(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn whole_message_is_parsed_without_server_structure() {
+        let mail = crate::compose::Outgoing {
+            text: "纯文本".into(),
+            html: Some("<b>网页</b>".into()),
+            attachments: vec![crate::compose::Attachment {
+                file_name: "说明.txt".into(),
+                content_type: "text/plain".into(),
+                data: "附件内容".into(),
+                content_id: None,
+            }],
+            ..Default::default()
+        };
+        let raw = mail.compose().wire;
+        let parsed = parse_message(&raw);
+        assert_eq!(parsed.text.as_deref().map(str::trim), Some("纯文本"));
+        assert_eq!(parsed.html.as_deref().map(str::trim), Some("<b>网页</b>"));
+        let [file] = &parsed.attachments[..] else {
+            panic!("{parsed:?}")
+        };
+        assert_eq!(file.file_name.as_deref(), Some("说明.txt"));
+        assert_eq!(file.content_type, "text/plain");
+        assert_eq!(raw_attachment(&raw, 0).unwrap(), "附件内容".as_bytes());
+        assert!(raw_attachment(&raw, 1).is_none());
+        assert_eq!(parse_message(b""), RawMessage::default());
+    }
 
     fn part(charset: Option<&str>, encoding: &str) -> Part {
         Part {

@@ -4,7 +4,7 @@ use std::{
 };
 
 use ma_auth::{ClientConfig, Provider, TokenClient, TokenError, TokenSet};
-use ma_store::{CredentialField, Db, StoreError, Vault, credentials};
+use ma_store::{CredentialField, Db, StoreError, Vault, credentials, rusqlite::Connection};
 use thiserror::Error;
 use tokio::sync::Mutex;
 use zeroize::Zeroizing;
@@ -82,6 +82,16 @@ impl TokenBroker {
             .await
             .map_err(|_| BrokerError::Interrupted)?
     }
+
+    /// 等待进行中的刷新结束，并确保取得的令牌已经保存。
+    pub async fn settle(&self) -> Result<(), StoreError> {
+        let mut unsaved = self.inner.unsaved.lock().await;
+        if let Some(tokens) = unsaved.as_ref() {
+            self.inner.save(tokens).await?;
+            *unsaved = None;
+        }
+        Ok(())
+    }
 }
 
 impl Inner {
@@ -148,28 +158,39 @@ impl Inner {
     }
 }
 
-/// 在一个事务中保存令牌。服务商没有返回新的 refresh token 时沿用旧值。
-pub(crate) async fn save_tokens(
+async fn save_tokens(
     db: &Db,
     vault: &Vault,
     account: i64,
     tokens: &TokenSet,
 ) -> Result<(), StoreError> {
     let vault = vault.clone();
-    let access = tokens.access_token.clone();
-    let refresh = tokens.refresh_token.clone();
+    let tokens = TokenSet {
+        access_token: tokens.access_token.clone(),
+        refresh_token: tokens.refresh_token.clone(),
+        expires_at: tokens.expires_at,
+    };
+    db.write(move |txn| put_tokens(txn, &vault, account, &tokens))
+        .await
+}
+
+/// 保存令牌，应在事务中调用。服务商没有返回新的 refresh token 时沿用旧值。
+pub(crate) fn put_tokens(
+    conn: &Connection,
+    vault: &Vault,
+    account: i64,
+    tokens: &TokenSet,
+) -> Result<(), StoreError> {
+    use CredentialField::{AccessToken, RefreshToken};
     let expires_at = tokens
         .expires_at
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_secs() as i64);
-    db.write(move |txn| {
-        use CredentialField::{AccessToken, RefreshToken};
-        if let Some(refresh) = refresh {
-            credentials::put(txn, &vault, account, RefreshToken, &refresh, None)?;
-        }
-        credentials::put(txn, &vault, account, AccessToken, &access, Some(expires_at))
-    })
-    .await
+    if let Some(refresh) = &tokens.refresh_token {
+        credentials::put(conn, vault, account, RefreshToken, refresh, None)?;
+    }
+    let access = &tokens.access_token;
+    credentials::put(conn, vault, account, AccessToken, access, Some(expires_at))
 }
 
 #[cfg(test)]

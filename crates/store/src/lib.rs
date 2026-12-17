@@ -15,7 +15,8 @@ pub use db::{Db, StoreError};
 pub use folders::{Cursor, FolderInfo};
 pub use keystore::{KeyStore, KeyStoreError, MemoryKeyStore};
 pub use messages::{
-    AttachmentInfo, Body, MessageDetail, MessageInfo, MessageQuery, NewMessage, Scope,
+    AttachmentInfo, Body, BodyParts, MessageDetail, MessageInfo, MessageQuery, NewAttachment,
+    NewMessage, Scope,
 };
 pub use vault::{Protection, SealContext, Vault, VaultError, VaultMeta};
 

@@ -362,6 +362,30 @@ pub fn set_flags(conn: &Connection, folder: i64, uid: u32, flags: Flags) -> Resu
     Ok(())
 }
 
+/// 修改一封邮件的已读或星标状态。`None` 表示不变。
+pub fn mark(
+    conn: &Connection,
+    id: i64,
+    seen: Option<bool>,
+    flagged: Option<bool>,
+) -> Result<(), StoreError> {
+    conn.prepare_cached(
+        "UPDATE messages SET is_read = coalesce(?2, is_read),
+         is_flagged = coalesce(?3, is_flagged) WHERE id = ?1",
+    )?
+    .execute(params![id, seen, flagged])?;
+    Ok(())
+}
+
+pub fn mark_deleted(conn: &Connection, folder: i64, uids: &[u32]) -> Result<(), StoreError> {
+    let mut statement = conn
+        .prepare_cached("UPDATE messages SET is_deleted = 1 WHERE folder_id = ?1 AND uid = ?2")?;
+    for uid in uids {
+        statement.execute(params![folder, uid])?;
+    }
+    Ok(())
+}
+
 pub fn remove(conn: &Connection, folder: i64, uids: &[u32]) -> Result<(), StoreError> {
     let mut statement =
         conn.prepare_cached("DELETE FROM messages WHERE folder_id = ?1 AND uid = ?2")?;
@@ -377,11 +401,14 @@ pub fn clear(conn: &Connection, folder: i64) -> Result<(), StoreError> {
     Ok(())
 }
 
-/// 把界面给出的编号按文件夹分组，返回 `(文件夹, [(编号, UID)])`。
+/// 按文件夹分组的邮件：`(文件夹, [(编号, UID)])`。
+pub type Located = Vec<(i64, Vec<(i64, u32)>)>;
+
+/// 把界面给出的编号按文件夹分组。
 /// 已经不存在的邮件被忽略。
-pub fn locate(conn: &Connection, ids: &[i64]) -> Result<Vec<(i64, Vec<(i64, u32)>)>, StoreError> {
+pub fn locate(conn: &Connection, ids: &[i64]) -> Result<Located, StoreError> {
     let mut statement = conn.prepare_cached("SELECT folder_id, uid FROM messages WHERE id = ?1")?;
-    let mut groups: Vec<(i64, Vec<(i64, u32)>)> = Vec::new();
+    let mut groups = Located::new();
     for id in ids {
         let found: Option<(i64, u32)> = statement
             .query_row([id], |row| Ok((row.get(0)?, row.get(1)?)))

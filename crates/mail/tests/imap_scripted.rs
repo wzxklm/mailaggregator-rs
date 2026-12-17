@@ -128,7 +128,13 @@ async fn listing_decodes_names_and_infers_roles() {
         vec![login(), Expect("LIST ", listing)],
     )
     .await;
-    let folders = connect(port).await.unwrap().folders().await.unwrap();
+    let folders = connect(port)
+        .await
+        .unwrap()
+        .folders()
+        .await
+        .unwrap()
+        .folders;
     let roles: Vec<_> = folders.iter().map(|f| (f.path.as_str(), f.role)).collect();
     assert_eq!(
         roles,

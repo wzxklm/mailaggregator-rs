@@ -210,6 +210,8 @@ fn from_command(err: SendError) -> SmtpError {
         SendError::Timeout => SmtpError::Timeout,
         SendError::Io(err) => SmtpError::Disconnected(Some(err)),
         SendError::UnexpectedReply(reply) => SmtpError::Rejected(reply.message),
+        // 连接后没有任何回应就断开，多半是网络封锁了该端口。
+        SendError::UnparseableReply => SmtpError::Disconnected(None),
         err => SmtpError::Disconnected(Some(io::Error::other(err.to_string()))),
     }
 }

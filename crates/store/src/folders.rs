@@ -123,6 +123,12 @@ pub fn by_role(
         .optional()?)
 }
 
+/// 删除账号的全部本地文件夹和邮件，用于账号改为连接另一个邮箱时。
+pub fn clear(conn: &Connection, account: i64) -> Result<(), StoreError> {
+    conn.execute("DELETE FROM folders WHERE account_id = ?1", [account])?;
+    Ok(())
+}
+
 pub fn cursor(conn: &Connection, folder: i64) -> Result<Cursor, StoreError> {
     conn.query_row(
         "SELECT uid_validity, uid_next, highest_modseq, exists_count, window_start

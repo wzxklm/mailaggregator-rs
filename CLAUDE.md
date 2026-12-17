@@ -6,7 +6,7 @@ MailAggregator 的 Rust 重写：一套代码支持 Windows、Linux、macOS、An
 - `crates/store`：SQLite 与凭据保险箱。主密钥只存系统密钥库；密钥库报错时绝不能生成新密钥
 - `crates/auth`：OAuth 流程，提供商配置在 `providers.json`
 - `crates/mail`：IMAP、SMTP、MIME
-- `crates/engine`：业务核心的唯一入口。它及以上各 crate 都不能依赖 Tauri，因为安卓后台没有界面
+- `crates/engine`：业务核心的唯一入口。它及以上各 crate 都不能依赖 Tauri，因为安卓后台没有界面。每个账号一个任务（`worker.rs`）独占连接，同步算法在 `sync.rs`
 - `app/src-tauri`：Tauri 适配层；`app/src`：Svelte 界面，中英双语在 `src/lib/i18n.ts`
 - `app/src-tauri/gen/android`：Android 工程，已入库并手工修改，不要重新生成
 
@@ -23,6 +23,8 @@ MailAggregator 的 Rust 重写：一套代码支持 Windows、Linux、macOS、An
 cargo clippy --workspace --all-targets -- -D warnings && cargo fmt --all --check
 # 完整测试：启动本地 GreenMail、Dovecot 和临时密钥环
 scripts/mail-servers.sh scripts/with-keyring.sh cargo test --workspace -- --include-ignored
+# 开发用命令行，不开界面即可收发邮件
+MA_DATA_DIR=/tmp/ma scripts/with-keyring.sh cargo run -p ma-engine --example ma
 cd app && npm run build && npm test          # 前端检查与测试
 cd app && npx tauri dev                      # 在 noVNC 中查看窗口
 cd app && npx tauri build --debug --no-bundle
