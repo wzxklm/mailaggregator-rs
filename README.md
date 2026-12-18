@@ -1,5 +1,7 @@
 # MailAggregator
 
+简体中文 | [English](README.en.md)
+
 多账号邮件客户端，支持 Windows、Linux、macOS 和 Android。使用 Rust、Tauri 2 和 Svelte 编写，是 [MailAggregator](https://github.com/wzxklm/MailAggregator) 的重写版本。
 
 ## 功能
