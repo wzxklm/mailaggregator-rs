@@ -65,6 +65,12 @@ pub enum EngineError {
     AiResponse,
     #[error("无法识别的验证码配置：{0}")]
     InvalidTotp(&'static str),
+    #[error("导出密码不正确，或文件已损坏")]
+    ExportPassword,
+    #[error("导出密码太短")]
+    ExportPasswordShort,
+    #[error("不是 MailAggregator 的导出文件，或由更新的版本创建")]
+    ExportFormat,
     #[error("无法加载图片")]
     Image,
     #[error("无法读取文件 {0}")]
@@ -131,6 +137,9 @@ impl EngineError {
             Self::AiNetwork(_) => "ai_network",
             Self::AiResponse => "ai_response",
             Self::InvalidTotp(_) => "invalid_totp",
+            Self::ExportPassword => "export_password",
+            Self::ExportPasswordShort => "export_password_short",
+            Self::ExportFormat => "export_format",
             Self::Image => "image",
             Self::File(..) => "file",
             Self::Shared(err) => err.code(),

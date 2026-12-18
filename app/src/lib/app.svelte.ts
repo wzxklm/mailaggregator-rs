@@ -36,7 +36,7 @@ export type Dialog =
   | { kind: 'compose'; seed: ComposeSeed }
   | { kind: 'addAccount' }
   | { kind: 'account'; id: number }
-  | { kind: 'settings'; tab: 'general' | 'ai' }
+  | { kind: 'settings'; tab: 'general' | 'ai' | 'transfer' }
   | { kind: 'totp' }
   | { kind: 'move'; ids: number[]; accountId: number; folderId: number }
 

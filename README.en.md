@@ -12,6 +12,7 @@ A multi-account email client for Windows, Linux, macOS and Android, written in R
 - Compose, reply and forward; sent mail is saved to the Sent folder
 - Translate and summarize messages through any OpenAI-compatible service, using your own endpoint and key
 - Two-step verification codes (TOTP)
+- Export accounts and two-step codes to an encrypted file and import them on another device (passwords and sign-in tokens included)
 - English and Chinese interface
 
 Passwords, tokens and two-step verification secrets are stored encrypted, and the master key is kept in the system keystore (Windows Credential Manager, macOS Keychain, Linux Secret Service, Android Keystore). Mail is stored unencrypted in a local database. Message bodies are shown in an isolated view that runs no scripts and blocks remote images by default.

@@ -289,7 +289,10 @@ impl Engine {
     }
 
     /// 网页登录的令牌只能发给该服务商自己的服务器。
-    fn check_provider(&self, settings: &AccountSettings) -> Result<Option<&Provider>, EngineError> {
+    pub(crate) fn check_provider(
+        &self,
+        settings: &AccountSettings,
+    ) -> Result<Option<&Provider>, EngineError> {
         let AuthKind::Oauth { provider } = &settings.auth else {
             return Ok(None);
         };

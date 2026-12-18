@@ -2979,6 +2979,7 @@ name = "mailaggregator"
 version = "0.1.0"
 dependencies = [
  "android_log-sys",
+ "chrono",
  "futures-util",
  "jni 0.21.1",
  "ma-engine",

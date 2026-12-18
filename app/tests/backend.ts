@@ -187,6 +187,17 @@ function install(options: Options) {
     },
     save_attachment: () => true,
     pick_files: () => [{ id: 'f1', name: 'photo.jpg', size: 4096 }],
+    export_data: () => true,
+    pick_import: () => ({ id: 'i1', name: 'mailaggregator-20261218.json', size: 0 }),
+    import_data: () => ({
+      accountsAdded: 2,
+      accountsExisting: ['a1@example.com'],
+      accountsUnsupported: [],
+      reloginAdvised: ['me@outlook.com'],
+      reloginRequired: [],
+      totpAdded: 3,
+      totpExisting: 0,
+    }),
     prepare_reply: ({ id, kind }) => ({
       accountId: messages.find((m) => m.id === id).accountId,
       to: 'Sender <s@example.com>',

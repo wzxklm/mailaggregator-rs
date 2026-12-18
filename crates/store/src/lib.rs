@@ -18,7 +18,10 @@ pub use messages::{
     AttachmentInfo, Body, BodyParts, MessageDetail, MessageInfo, MessageQuery, NewAttachment,
     NewMessage, Scope,
 };
-pub use vault::{Protection, SealContext, Vault, VaultError, VaultMeta};
+pub use vault::{
+    Protection, SealContext, Vault, VaultError, VaultMeta, seal_with_passphrase,
+    unseal_with_passphrase,
+};
 
 #[cfg(not(target_os = "android"))]
 pub use keystore::os_keystore;

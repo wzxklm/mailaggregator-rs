@@ -12,6 +12,7 @@ mod read;
 mod shared;
 mod sync;
 mod totp;
+mod transfer;
 mod worker;
 
 use std::{
@@ -45,6 +46,9 @@ pub use error::EngineError;
 pub use event::{AccountState, Event, Problem};
 pub use read::{MessageView, image_type};
 pub use totp::{Algorithm, TotpCode, TotpConfig};
+pub use transfer::{
+    ExportOptions, ImportReport, MAX_FILE as MAX_EXPORT_FILE, MIN_PASSWORD as MIN_EXPORT_PASSWORD,
+};
 
 pub use base64;
 pub use ma_mail;

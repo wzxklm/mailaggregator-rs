@@ -177,6 +177,28 @@ export interface Draft {
   forwarded: number[]
 }
 
+export interface ExportOptions {
+  accounts: boolean
+  totp: boolean
+}
+
+export interface ImportReport {
+  accountsAdded: number
+  /** 本机已有，没有导入。 */
+  accountsExisting: string[]
+  /** 本机不支持该登录方式，没有导入。 */
+  accountsUnsupported: string[]
+  /** 与原设备共用令牌（Outlook、Fastmail），建议重新登录。 */
+  reloginAdvised: string[]
+  /** 令牌在本机无法使用，必须重新登录。 */
+  reloginRequired: string[]
+  totpAdded: number
+  totpExisting: number
+}
+
+/** 与 Rust 端 `MIN_EXPORT_PASSWORD` 一致。 */
+export const MIN_EXPORT_PASSWORD = 8
+
 export interface PickedFile {
   id: string
   name: string
@@ -274,6 +296,13 @@ export const api = {
     invoke<Prefilled>('prepare_reply', { id, kind }),
   send: (draft: Draft, files: string[]) =>
     invoke<'saved' | 'missing'>('send', { draft, files }),
+
+  /** 用户取消保存时返回 false。 */
+  exportData: (password: string, options: ExportOptions) =>
+    invoke<boolean>('export_data', { password, options }),
+  pickImport: () => invoke<PickedFile | null>('pick_import'),
+  importData: (file: string, password: string) =>
+    invoke<ImportReport>('import_data', { file, password }),
 
   aiSettings: () => invoke<AiSettings & { hasKey: boolean }>('ai_settings'),
   /** `key` 为 null 时保留原有密钥，为空字符串时清除。 */

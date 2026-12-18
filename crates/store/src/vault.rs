@@ -13,6 +13,7 @@ use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 use crate::keystore::{KeyStore, KeyStoreError};
 
 const NONCE_LEN: usize = 24;
+const SALT_LEN: usize = 16;
 const CHECK_TEXT: &[u8] = b"mailaggregator-vault-v1";
 
 #[derive(Debug, Error)]
@@ -203,7 +204,7 @@ impl Vault {
     pub fn create_with_passphrase(passphrase: &str) -> Result<(Self, VaultMeta), VaultError> {
         let (vault, mut meta) =
             Self::with_new_meta(MasterKey::generate()?, Protection::Passphrase)?;
-        let salt: [u8; 16] = random()?;
+        let salt: [u8; SALT_LEN] = random()?;
         let wrapping = derive(passphrase, &salt)?;
         meta.wrapped_key = Some(encrypt(
             &wrapping,
@@ -276,6 +277,30 @@ impl Vault {
     }
 }
 
+/// 用口令加密一段独立的数据，例如导出文件。结果包含盐，与 [`unseal_with_passphrase`] 配对使用。
+pub fn seal_with_passphrase(
+    passphrase: &str,
+    aad: &[u8],
+    plaintext: &[u8],
+) -> Result<Vec<u8>, VaultError> {
+    let salt: [u8; SALT_LEN] = random()?;
+    let key = derive(passphrase, &salt)?;
+    Ok([salt.as_slice(), &encrypt(&key, aad, plaintext)?].concat())
+}
+
+/// 口令错误与数据被改动无法区分，都返回 [`VaultError::WrongPassphrase`]。
+pub fn unseal_with_passphrase(
+    passphrase: &str,
+    aad: &[u8],
+    sealed: &[u8],
+) -> Result<Zeroizing<Vec<u8>>, VaultError> {
+    let (salt, body) = sealed
+        .split_at_checked(SALT_LEN)
+        .ok_or(VaultError::WrongPassphrase)?;
+    let key = derive(passphrase, salt)?;
+    decrypt(&key, aad, body).map_err(|_| VaultError::WrongPassphrase)
+}
+
 fn random<const N: usize>() -> Result<[u8; N], VaultError> {
     let mut bytes = [0u8; N];
     OsRng
@@ -321,6 +346,41 @@ fn decrypt(key: &MasterKey, aad: &[u8], sealed: &[u8]) -> Result<Zeroizing<Vec<u
 mod tests {
     use super::*;
     use crate::MemoryKeyStore;
+
+    #[test]
+    fn passphrase_blob_round_trip() {
+        let sealed = seal_with_passphrase("pass phrase", b"ctx", b"secret data").unwrap();
+        assert!(!sealed.windows(6).any(|w| w == b"secret"));
+        let opened = unseal_with_passphrase("pass phrase", b"ctx", &sealed).unwrap();
+        assert_eq!(opened.as_slice(), b"secret data");
+        // 同样的内容每次加密结果不同。
+        assert_ne!(
+            sealed,
+            seal_with_passphrase("pass phrase", b"ctx", b"secret data").unwrap()
+        );
+
+        let wrong = |result: Result<Zeroizing<Vec<u8>>, VaultError>| {
+            matches!(result, Err(VaultError::WrongPassphrase))
+        };
+        assert!(wrong(unseal_with_passphrase("other", b"ctx", &sealed)));
+        assert!(wrong(unseal_with_passphrase(
+            "pass phrase",
+            b"other",
+            &sealed
+        )));
+        let mut tampered = sealed.clone();
+        *tampered.last_mut().unwrap() ^= 1;
+        assert!(wrong(unseal_with_passphrase(
+            "pass phrase",
+            b"ctx",
+            &tampered
+        )));
+        assert!(wrong(unseal_with_passphrase(
+            "pass phrase",
+            b"ctx",
+            &sealed[..10]
+        )));
+    }
 
     const PASSWORD: SealContext<'static> = SealContext {
         scope: "account",

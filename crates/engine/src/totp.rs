@@ -126,24 +126,7 @@ impl Engine {
         Ok(self
             .shared()
             .db
-            .write(move |txn| {
-                txn.execute(
-                    "INSERT INTO totp_entries
-                     (issuer, label, sealed, algorithm, digits, period, created_at)
-                     VALUES (?1, ?2, x'', ?3, ?4, ?5, ?6)",
-                    params![
-                        config.issuer,
-                        config.label,
-                        config.algorithm.name(),
-                        config.digits,
-                        config.period,
-                        now_millis()
-                    ],
-                )?;
-                let id = txn.last_insert_rowid();
-                put_secret(txn, &vault, id, &secret)?;
-                Ok(id)
-            })
+            .write(move |txn| insert(txn, &vault, &config, &secret))
             .await?)
     }
 
@@ -202,6 +185,56 @@ impl Engine {
     }
 }
 
+/// 新增条目。调用者负责检查配置并规范化密钥。
+pub(crate) fn insert(
+    conn: &rusqlite::Connection,
+    vault: &Vault,
+    config: &TotpConfig,
+    secret: &str,
+) -> Result<i64, StoreError> {
+    conn.execute(
+        "INSERT INTO totp_entries
+         (issuer, label, sealed, algorithm, digits, period, created_at)
+         VALUES (?1, ?2, x'', ?3, ?4, ?5, ?6)",
+        params![
+            config.issuer,
+            config.label,
+            config.algorithm.name(),
+            config.digits,
+            config.period,
+            now_millis()
+        ],
+    )?;
+    let id = conn.last_insert_rowid();
+    put_secret(conn, vault, id, secret)?;
+    Ok(id)
+}
+
+/// 全部条目及其密钥。任何一个无法解密都会报错，以免导出残缺的数据。
+pub(crate) fn entries(
+    conn: &rusqlite::Connection,
+    vault: &Vault,
+) -> Result<Vec<(i64, TotpConfig, Zeroizing<String>)>, StoreError> {
+    let mut statement = conn.prepare(
+        "SELECT id, issuer, label, sealed, algorithm, digits, period FROM totp_entries ORDER BY id",
+    )?;
+    let rows = statement.query_map([], |row| {
+        let config = TotpConfig {
+            issuer: row.get("issuer")?,
+            label: row.get("label")?,
+            algorithm: Algorithm::parse(&row.get::<_, String>("algorithm")?).unwrap_or_default(),
+            digits: row.get("digits")?,
+            period: row.get("period")?,
+        };
+        Ok((row.get("id")?, config, row.get::<_, Vec<u8>>("sealed")?))
+    })?;
+    rows.map(|row| {
+        let (id, config, sealed) = row?;
+        Ok((id, config, vault.unseal(context(id), &sealed)?))
+    })
+    .collect()
+}
+
 fn context(id: i64) -> SealContext<'static> {
     SealContext {
         scope: "totp",
@@ -224,7 +257,7 @@ fn put_secret(
     Ok(())
 }
 
-fn check(config: &TotpConfig) -> Result<(), EngineError> {
+pub(crate) fn check(config: &TotpConfig) -> Result<(), EngineError> {
     if !(6..=8).contains(&config.digits) {
         return Err(EngineError::InvalidTotp("位数必须是 6 到 8"));
     }
@@ -286,7 +319,7 @@ fn parse_uri(uri: &str) -> Result<(TotpConfig, Zeroizing<String>), EngineError> 
     Ok((config, Zeroizing::new(secret)))
 }
 
-fn normalize_secret(secret: &str) -> Result<Zeroizing<String>, EngineError> {
+pub(crate) fn normalize_secret(secret: &str) -> Result<Zeroizing<String>, EngineError> {
     let text: String = secret
         .chars()
         .filter(|c| !c.is_whitespace() && !matches!(c, '-' | '='))

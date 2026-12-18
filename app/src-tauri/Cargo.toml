@@ -21,6 +21,7 @@ tracing.workspace = true
 serde.workspace = true
 tokio.workspace = true
 rand.workspace = true
+chrono.workspace = true
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "std"] }
 tracing-appender = "0.2"
 mime_guess = "2"

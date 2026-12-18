@@ -3,8 +3,9 @@
 use std::collections::HashMap;
 
 use ma_engine::{
-    AccountState, AiSettings, AiTask, Discovery, Draft, Engine, File, OauthOption, Prefilled,
-    ReplyKind, SentCopy, TotpCode, TotpConfig, VaultStatus,
+    AccountState, AiSettings, AiTask, Discovery, Draft, Engine, ExportOptions, File, ImportReport,
+    MAX_EXPORT_FILE, OauthOption, Prefilled, ReplyKind, SentCopy, TotpCode, TotpConfig,
+    VaultStatus,
     ma_net::Socks5Proxy,
     ma_store::{Account, AccountSettings, FolderInfo, MessageDetail, MessageInfo, MessageQuery},
 };
@@ -301,6 +302,87 @@ pub async fn save_attachment(app: AppHandle, id: i64) -> Result<bool> {
     .await?
     .map_err(|err| CommandError::new("file", err))?;
     Ok(true)
+}
+
+// ---- 导入导出 ----
+
+/// 生成导出文件后让用户选择保存位置。用户取消时返回 `false`。
+#[tauri::command]
+pub async fn export_data(app: AppHandle, password: String, options: ExportOptions) -> Result<bool> {
+    let data = engine(&app)
+        .await?
+        .export_data(password.into(), options)
+        .await?;
+    let name = format!(
+        "mailaggregator-{}.json",
+        chrono::Local::now().format("%Y%m%d")
+    );
+    let (tx, rx) = oneshot::channel();
+    app.dialog()
+        .file()
+        .set_file_name(name)
+        .add_filter("JSON", &["json"])
+        .save_file(move |path| drop(tx.send(path)));
+    let Ok(Some(path)) = rx.await else {
+        return Ok(false);
+    };
+    let handle = app.clone();
+    blocking(move || {
+        use std::io::Write;
+        let mut options = OpenOptions::new();
+        options.write(true).create(true).truncate(true);
+        let mut file = handle.fs().open(path, options)?;
+        file.write_all(&data)?;
+        file.flush()
+    })
+    .await?
+    .map_err(|err| CommandError::new("file", err))?;
+    Ok(true)
+}
+
+/// 选择要导入的文件，返回在 [`import_data`] 中使用的编号。
+#[tauri::command]
+pub async fn pick_import(app: AppHandle) -> Result<Option<PickedFile>> {
+    let (tx, rx) = oneshot::channel();
+    let dialog = app.dialog().file();
+    // Android 按 MIME 类型过滤，经聊天软件或下载得到的文件常被标为未知类型而无法选择。
+    #[cfg(desktop)]
+    let dialog = dialog.add_filter("JSON", &["json"]);
+    dialog.pick_file(move |path| drop(tx.send(path)));
+    let Some(path) = rx.await.ok().flatten() else {
+        return Ok(None);
+    };
+    let id = new_token();
+    let name = file_name(&path);
+    app.state::<Session>().files().insert(id.clone(), path);
+    Ok(Some(PickedFile { id, name, size: 0 }))
+}
+
+/// 导入成功后忘记文件位置；密码错误时保留，以便重试。
+#[tauri::command]
+pub async fn import_data(app: AppHandle, file: String, password: String) -> Result<ImportReport> {
+    use std::io::Read;
+    let engine = engine(&app).await?;
+    let path = app.state::<Session>().files().get(&file).cloned();
+    let path = path.ok_or_else(|| CommandError::new("file", "file is no longer available"))?;
+    let handle = app.clone();
+    let data = blocking(move || {
+        let mut data = Vec::new();
+        handle
+            .fs()
+            .open(path, read_only())?
+            .take(MAX_EXPORT_FILE + 1)
+            .read_to_end(&mut data)?;
+        Ok::<_, std::io::Error>(data)
+    })
+    .await?
+    .map_err(|err| CommandError::new("file", err))?;
+    if data.len() as u64 > MAX_EXPORT_FILE {
+        return Err(CommandError::new("export_format", "file is too large"));
+    }
+    let report = engine.import_data(&data, password.into()).await?;
+    app.state::<Session>().files().remove(&file);
+    Ok(report)
 }
 
 // ---- 写信 ----

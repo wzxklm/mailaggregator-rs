@@ -360,3 +360,47 @@ test('fits every reader button on a small phone', async ({ page }) => {
     await expect(layer).toHaveCSS('border-left-width', '0px')
   }
 })
+
+test('exports with a confirmed password and imports once with one sign-in hint', async ({ page }) => {
+  await open(page, { errors: { import_data: 'export_password' } })
+  await page.getByRole('button', { name: '设置', exact: true }).click()
+  await page.getByRole('tab', { name: '导入导出' }).click()
+  const exporting = page.getByRole('form', { name: '导出' })
+  await expect(exporting.getByText('导入后立即删除文件')).toBeVisible()
+
+  await exporting.getByLabel('导出密码', { exact: true }).fill('long enough')
+  await exporting.getByLabel('再次输入导出密码').fill('long enougH')
+  await exporting.getByRole('button', { name: '导出到文件…' }).click()
+  await expect(exporting.getByRole('alert')).toHaveText('两次输入的密码不一致')
+  expect(await calls(page, 'export_data')).toEqual([])
+
+  await exporting.getByLabel('再次输入导出密码').fill('long enough')
+  await exporting.getByRole('checkbox', { name: /两步验证/ }).uncheck()
+  await exporting.getByRole('button', { name: '导出到文件…' }).click()
+  await expect(page.getByText('已导出，用完请立即删除该文件')).toBeVisible()
+  expect(await calls(page, 'export_data')).toEqual([
+    { password: 'long enough', options: { accounts: true, totp: false } },
+  ])
+  await expect(exporting.getByLabel('导出密码', { exact: true })).toHaveValue('')
+
+  const importing = page.getByRole('form', { name: '导入' })
+  await importing.getByRole('button', { name: '选择文件…' }).click()
+  await expect(importing.getByText('mailaggregator-20261218.json')).toBeVisible()
+  await importing.getByLabel('导出密码').fill('wrong one')
+  await importing.getByRole('button', { name: '导入', exact: true }).click()
+  await expect(page.getByText('导出密码不正确，或文件已损坏')).toBeVisible()
+  // 密码错误后可以直接重试，不必重新选择文件。
+  await importing.getByLabel('导出密码').fill('long enough')
+  await importing.getByRole('button', { name: '导入', exact: true }).click()
+
+  const result = page.getByRole('status')
+  await expect(result).toContainText('已导入 2 个账号、3 个两步验证条目')
+  await expect(result).toContainText('a1@example.com')
+  await expect(result.locator('.notice')).toHaveCount(1)
+  await expect(result.locator('.notice')).toContainText('建议在账号设置中重新登录：me@outlook.com')
+  expect(await calls(page, 'import_data')).toEqual([
+    { file: 'i1', password: 'wrong one' },
+    { file: 'i1', password: 'long enough' },
+  ])
+  await expect(importing.getByLabel('导出密码')).toHaveCount(0)
+})
