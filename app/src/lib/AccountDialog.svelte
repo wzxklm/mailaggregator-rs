@@ -12,7 +12,6 @@
 
   const { id, email, ...current } = untrack(() => $state.snapshot(account)) as Account
   let settings: AccountSettings = $state(current)
-  const proxySaved = !!current.proxy?.username
   // 已经在用的明文连接，之前确认过。
   let plainAccepted = $state(true)
   let password = $state('')
@@ -20,6 +19,10 @@
   let error: Failure | undefined = $state()
 
   const live = $derived(app.states[id])
+  const problem = $derived(live?.kind === 'needsLogin' || live?.kind === 'waiting' ? live.code : '')
+  /** 重置密钥库后，代理的密码和其他登录信息一样需要重新填写。 */
+  const proxySaved = $derived(!!current.proxy?.username && problem !== 'proxy_password')
+  const proxyProblem = $derived(problem === 'proxy_password' || problem === 'proxy_auth')
 
   onDestroy(() => {
     if (busy === 'browser') void api.cancelAuthorization()
@@ -102,7 +105,7 @@
           <input type="checkbox" bind:checked={settings.useIdle} />
           <span>{t('account.idle')}<br /><span class="small muted">{t('account.idle.hint')}</span></span>
         </label>
-        <details>
+        <details open={proxyProblem}>
           <summary>{t('account.servers')}</summary>
           <div class="stack servers">
             <ServerFields bind:settings bind:plainAccepted {proxySaved} />

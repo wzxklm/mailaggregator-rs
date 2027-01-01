@@ -278,3 +278,28 @@ fn saved_password_is_never_serialized() {
     let old: Socks5Proxy = serde_json::from_str(r#"{"host":"h","port":1}"#).unwrap();
     assert_eq!((old.username, old.password), (None, None));
 }
+
+/// 对不要求登录的代理填写了密码时，HTTP 也必须可用，与邮件连接一致。
+#[tokio::test]
+async fn negotiation_matches_what_the_proxy_accepts() {
+    let (port, _seen) = socks_proxy(None).await;
+    let open = proxy(port, Some(LOGIN)).negotiate().await.unwrap();
+    assert_eq!((open.username, open.password), (None, None));
+
+    let (port, _seen) = socks_proxy(Some(LOGIN)).await;
+    let full = proxy(port, Some(LOGIN));
+    assert!(full.negotiate().await.unwrap() == full);
+
+    for login in [None, Some((LOGIN.0, "wrong")), Some((LOGIN.0, ""))] {
+        let (port, _seen) = socks_proxy(Some(LOGIN)).await;
+        let err = proxy(port, login).negotiate().await.unwrap_err();
+        assert!(matches!(err, DialError::ProxyAuth(_)), "{login:?} {err:?}");
+    }
+
+    // 连不上代理不等于登录被拒绝。
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    drop(listener);
+    let err = proxy(port, Some(LOGIN)).negotiate().await.unwrap_err();
+    assert!(matches!(err, DialError::Proxy(_)), "{err:?}");
+}

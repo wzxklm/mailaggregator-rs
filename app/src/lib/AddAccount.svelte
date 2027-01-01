@@ -65,6 +65,7 @@
   }
 
   function skip() {
+    error = undefined
     settings = { ...emptySettings(email.trim()), proxy }
     oauth = null
     allowsPassword = true

@@ -615,3 +615,31 @@ test('keeps, replaces and removes a saved proxy login', async ({ page }) => {
   await page.getByLabel('代理用户名').fill('')
   expect(await saved()).toEqual({ host: 'proxy.example', port: 1080, username: null })
 })
+
+test('asks for a lost proxy password instead of calling it saved', async ({ page }) => {
+  await open(page, { proxy: { host: 'proxy.example', port: 1080, username: 'user' } })
+  await emit(page, 'engine', {
+    kind: 'accountState',
+    accountId: 1,
+    state: { kind: 'needsLogin', code: 'proxy_password', message: '' },
+  })
+  await page.getByRole('button', { name: '账号设置 me1@example.com' }).click()
+  const password = page.getByLabel('代理密码')
+  await expect(password).toBeVisible()
+  await expect(password).toHaveAttribute('placeholder', '')
+  const save = page.getByRole('button', { name: '保存' })
+  await expect(save).toBeDisabled()
+  await password.fill('again')
+  await expect(save).toBeEnabled()
+})
+
+test('forgets a refused proxy login once the user moves on', async ({ page }) => {
+  await open(page, { accounts: 0, errors: { discover: 'proxy_auth' } })
+  await page.getByRole('navigation').getByRole('button', { name: '添加账号' }).click()
+  await page.getByLabel('邮箱地址').fill('me@corp.example')
+  await page.getByRole('button', { name: '继续' }).click()
+  await expect(page.getByText('代理拒绝了登录')).toBeVisible()
+  await page.getByRole('button', { name: '手动配置' }).click()
+  await expect(page.getByLabel('密码或授权码')).toBeVisible()
+  await expect(page.getByText('代理拒绝了登录')).toHaveCount(0)
+})

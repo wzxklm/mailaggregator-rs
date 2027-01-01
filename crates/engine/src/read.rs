@@ -205,7 +205,14 @@ impl Engine {
         check_url(url)?;
         let mut settings = self.account(account).await?.settings;
         self.shared().unseal_proxy(account, &mut settings).await?;
-        let client = image_client(self.shared().tls.clone(), settings.proxy.as_ref())?;
+        let proxy = match settings.proxy {
+            // 每张图片都会来到这里，不需要登录时省去这次协商。
+            Some(proxy) if proxy.username.is_some() => {
+                Some(proxy.negotiate().await.map_err(EngineError::Proxy)?)
+            }
+            other => other,
+        };
+        let client = image_client(self.shared().tls.clone(), proxy.as_ref())?;
         let fetch = async {
             let response = client.get(url.clone()).send().await.ok()?;
             if !response.status().is_success() {

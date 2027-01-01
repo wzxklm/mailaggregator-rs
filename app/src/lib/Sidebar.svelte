@@ -217,6 +217,13 @@
     color: var(--muted);
   }
 
+  /* 手机上点偏会打开整个账号，箭头需要足够宽。 */
+  @media (pointer: coarse) {
+    .account .icon {
+      width: 40px;
+    }
+  }
+
   .name {
     flex: 1;
     min-width: 0;

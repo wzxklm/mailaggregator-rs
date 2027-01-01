@@ -1,11 +1,11 @@
 //! 账号的添加、修改、删除和重新登录。
 
-use std::{sync::Arc, time::Duration};
+use std::sync::Arc;
 
 use ma_auth::{AuthorizationFlow, Platform, Provider, TokenClient, TokenSet};
 use ma_mail::imap::{Credentials, ImapError};
 use ma_net::{
-    DialError, Dialer, Endpoint, Security, Socks5Proxy,
+    Socks5Proxy,
     discover::{Discovered, NetworkIo, discover, split_address},
 };
 use ma_store::{
@@ -46,12 +46,8 @@ impl Engine {
         email: &str,
         proxy: Option<&Socks5Proxy>,
     ) -> Result<Option<Discovery>, EngineError> {
-        let io = NetworkIo::new(self.shared().http(proxy)?, proxy.is_some());
+        let io = NetworkIo::new(self.shared().http(proxy).await?, proxy.is_some());
         let Some(servers) = discover(&io, email).await else {
-            // 查找过程会忽略各个来源的错误。代理拒绝登录时必须说明，否则用户会以为邮箱不受支持。
-            if let Some(proxy) = proxy {
-                self.check_proxy_login(proxy, email).await?;
-            }
             return Ok(None);
         };
         let provider = self.provider_for(&servers.imap.host);
@@ -63,24 +59,6 @@ impl Engine {
             password: provider.is_none_or(|p| p.app_password),
             servers,
         }))
-    }
-
-    /// 代理先检查登录，再连接目标，因此目标能否连通并不重要。
-    async fn check_proxy_login(&self, proxy: &Socks5Proxy, email: &str) -> Result<(), EngineError> {
-        let Some((_, domain)) = split_address(email) else {
-            return Ok(());
-        };
-        let target = Endpoint {
-            host: domain,
-            port: 443,
-            security: Security::Plain,
-        };
-        let dialer = Dialer::new(self.shared().tls.clone(), Some(proxy.clone()))
-            .with_connect_timeout(Duration::from_secs(10));
-        match dialer.connect(&target).await {
-            Err(err @ DialError::ProxyAuth(_)) => Err(ImapError::Dial(err).into()),
-            _ => Ok(()),
-        }
     }
 
     /// 该服务器可用的网页登录方式。
@@ -306,7 +284,7 @@ impl Engine {
         let client = provider
             .client(Platform::current())
             .ok_or(EngineError::UnknownProvider)?;
-        let http = self.shared().http(settings.proxy.as_ref())?;
+        let http = self.shared().http(settings.proxy.as_ref()).await?;
 
         // 同时只保留一个授权流程，新的会取代旧的。
         self.cancel_authorization();

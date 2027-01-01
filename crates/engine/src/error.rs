@@ -41,6 +41,8 @@ pub enum EngineError {
     Cancelled,
     #[error("没有保存该账号的登录信息，需要重新登录")]
     NoCredentials,
+    #[error(transparent)]
+    Proxy(DialError),
     #[error("没有保存代理的密码")]
     ProxyPassword,
     #[error("该服务器不支持所选的网页登录方式")]
@@ -108,8 +110,10 @@ impl EngineError {
             Self::Vault(_) | Self::Locked => "vault",
             Self::Interrupted => "interrupted",
             Self::Tls(_) | Self::Http(_) => "network",
-            Self::Imap(ImapError::Dial(DialError::ProxyAuth(_)))
+            Self::Proxy(DialError::ProxyAuth(_))
+            | Self::Imap(ImapError::Dial(DialError::ProxyAuth(_)))
             | Self::Smtp(SmtpError::Dial(DialError::ProxyAuth(_))) => "proxy_auth",
+            Self::Proxy(_) => "network",
             Self::Imap(err) => match err {
                 ImapError::Dial(_) | ImapError::Disconnected(_) | ImapError::Timeout => "network",
                 ImapError::AuthRejected(_) => "login_rejected",
@@ -207,6 +211,7 @@ impl EngineError {
         match self {
             Self::Imap(ImapError::Dial(_))
             | Self::Smtp(SmtpError::Dial(_))
+            | Self::Proxy(_)
             | Self::Store(_)
             | Self::Vault(_) => format!("{}: {}", self.code(), self.describe()),
             Self::Shared(err) => err.log_text(),

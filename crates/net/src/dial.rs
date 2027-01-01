@@ -4,7 +4,11 @@ use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
 use rustls::{ClientConfig, pki_types::ServerName};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
-use tokio::{net::TcpStream, time::timeout};
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    net::TcpStream,
+    time::timeout,
+};
 use tokio_rustls::TlsConnector;
 use tokio_socks::tcp::Socks5Stream;
 use zeroize::Zeroizing;
@@ -77,7 +81,62 @@ impl Socks5Proxy {
         Some((username, self.password.as_ref().map_or("", |p| p.as_str())))
     }
 
-    /// 用于 HTTP 客户端。域名交给代理解析（socks5h）。
+    /// 只与代理完成登录，不连接任何目标。返回 HTTP 客户端应当使用的设置。
+    ///
+    /// reqwest 有密码时只提供密码认证，遇到不要求登录的代理会失败，而且不说明代理
+    /// 是否拒绝了登录。先在这里协商，它的行为就与 [`Dialer`] 一致。
+    pub async fn negotiate(&self) -> Result<Self, DialError> {
+        timeout(Duration::from_secs(15), self.handshake())
+            .await
+            .map_err(|_| DialError::Timeout {
+                host: self.host.clone(),
+                port: self.port,
+            })?
+            .map_err(proxy_error)
+    }
+
+    async fn handshake(&self) -> Result<Self, tokio_socks::Error> {
+        use tokio_socks::Error::{
+            InvalidAuthValues, InvalidResponseVersion, NoAcceptableAuthMethods,
+            PasswordAuthFailure, UnknownAuthMethod,
+        };
+        let mut stream = TcpStream::connect((self.host.as_str(), self.port)).await?;
+        let login = self.login();
+        let offer: &[u8] = if login.is_some() {
+            &[5, 2, 0, 2]
+        } else {
+            &[5, 1, 0]
+        };
+        stream.write_all(offer).await?;
+        let mut reply = [0; 2];
+        stream.read_exact(&mut reply).await?;
+        match (reply, login) {
+            ([5, 0], _) => Ok(Self {
+                username: None,
+                password: None,
+                ..self.clone()
+            }),
+            ([5, 2], Some((username, password))) => {
+                let mut request = Zeroizing::new(vec![1]);
+                for field in [username, password] {
+                    let len = u8::try_from(field.len()).ok().filter(|len| *len > 0);
+                    request.push(len.ok_or(InvalidAuthValues("length must be 1 to 255"))?);
+                    request.extend_from_slice(field.as_bytes());
+                }
+                stream.write_all(&request).await?;
+                stream.read_exact(&mut reply).await?;
+                match reply[1] {
+                    0 => Ok(self.clone()),
+                    code => Err(PasswordAuthFailure(code)),
+                }
+            }
+            ([5, 0xff], _) => Err(NoAcceptableAuthMethods),
+            ([5, _], _) => Err(UnknownAuthMethod),
+            _ => Err(InvalidResponseVersion),
+        }
+    }
+
+    /// 用于 HTTP 客户端。域名交给代理解析（socks5h）。须先调用 [`Self::negotiate`]。
     pub fn for_http(&self) -> Result<reqwest::Proxy, reqwest::Error> {
         // IPv6 地址在网址中需要方括号。
         let host = match self.host.parse::<std::net::Ipv6Addr>() {

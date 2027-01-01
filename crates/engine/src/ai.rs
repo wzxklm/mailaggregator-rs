@@ -143,7 +143,8 @@ impl Engine {
 
         let mut request = self
             .shared()
-            .http(None)?
+            .http(None)
+            .await?
             .post(url)
             .timeout(TIMEOUT)
             .header("content-type", "application/json")

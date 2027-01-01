@@ -92,8 +92,13 @@ impl Shared {
         lock(&self.brokers).remove(&account);
     }
 
-    pub fn http(&self, proxy: Option<&Socks5Proxy>) -> Result<reqwest::Client, EngineError> {
-        ma_net::http_client(&self.tls, proxy).map_err(EngineError::Http)
+    /// 先确认代理接受登录，因此代理的问题在这里就会报告。
+    pub async fn http(&self, proxy: Option<&Socks5Proxy>) -> Result<reqwest::Client, EngineError> {
+        let proxy = match proxy {
+            Some(proxy) => Some(proxy.negotiate().await.map_err(EngineError::Proxy)?),
+            None => None,
+        };
+        ma_net::http_client(&self.tls, proxy.as_ref()).map_err(EngineError::Http)
     }
 
     /// 补上代理的密码。从数据库读出的设置不含密码，连接之前必须先调用。
@@ -130,27 +135,35 @@ impl Shared {
     }
 
     /// 账号的令牌管理者。使用密码登录的账号返回 `None`。`account` 须已补上代理密码。
-    pub fn broker(&self, account: &Account) -> Result<Option<TokenBroker>, EngineError> {
+    pub async fn broker(&self, account: &Account) -> Result<Option<TokenBroker>, EngineError> {
         let AuthKind::Oauth { provider } = &account.settings.auth else {
             return Ok(None);
         };
         let proxy = &account.settings.proxy;
-        let mut brokers = lock(&self.brokers);
-        if let Some((used, broker)) = brokers.get(&account.id)
-            && used == proxy
-        {
-            return Ok(Some(broker.clone()));
+        let current = |brokers: &HashMap<i64, (Option<Socks5Proxy>, TokenBroker)>| {
+            let (used, broker) = brokers.get(&account.id)?;
+            (used == proxy).then(|| broker.clone())
+        };
+        if let Some(broker) = current(&lock(&self.brokers)) {
+            return Ok(Some(broker));
         }
         let provider = self.provider(provider)?.clone();
         let client = provider
             .client(Platform::current())
             .ok_or(EngineError::UnknownProvider)?
             .clone();
+        let http = self.http(proxy.as_ref()).await?;
+        let vault = self.vault()?;
+        let mut brokers = lock(&self.brokers);
+        // 等待期间其他连接可能已经建立。两个管理者同时刷新会使令牌作废。
+        if let Some(broker) = current(&brokers) {
+            return Ok(Some(broker));
+        }
         let broker = TokenBroker::new(
             account.id,
             self.db.clone(),
-            self.vault()?,
-            TokenClient::new(self.http(proxy.as_ref())?),
+            vault,
+            TokenClient::new(http),
             provider,
             client,
         );

@@ -613,6 +613,66 @@ mod tests {
         assert_eq!(save(None).await, None);
     }
 
+    /// 依次用 `replies` 回答每个连接的 SOCKS5 协商，最后一个重复使用。
+    async fn socks_replies(replies: &'static [u8]) -> u16 {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            let last = *replies.last().unwrap();
+            let mut replies = replies.iter().copied();
+            loop {
+                let (mut client, _) = listener.accept().await.unwrap();
+                let reply = replies.next().unwrap_or(last);
+                let _ = client.read(&mut [0; 16]).await;
+                let _ = client.write_all(&[5, reply]).await;
+            }
+        });
+        port
+    }
+
+    #[tokio::test]
+    async fn refused_proxy_login_is_explained_for_browser_accounts() {
+        let dir = tempfile::tempdir().unwrap();
+        let engine = engine(&dir, Providers::built_in().unwrap()).await;
+        let proxy = |port| {
+            Some(Socks5Proxy {
+                host: "127.0.0.1".into(),
+                port,
+                username: Some("u".into()),
+                password: Some("p".to_owned().into()),
+            })
+        };
+        // 内置的服务商不需要联网查找，但同样要先检查代理，否则授权完成后才会失败。
+        let refusing = proxy(socks_replies(&[0xff]).await);
+        let found = engine.discover("me@fastmail.com", refusing.as_ref()).await;
+        assert_eq!(found.unwrap_err().code(), "proxy_auth");
+        let settings = AccountSettings {
+            proxy: refusing,
+            ..settings("outlook.office365.com", microsoft())
+        };
+        let added = engine
+            .add_with_oauth("c@outlook.com", settings.clone(), |_| {
+                panic!("不应打开浏览器")
+            })
+            .await;
+        assert_eq!(added.unwrap_err().code(), "proxy_auth");
+
+        // 起初可用，刷新令牌时代理已经拒绝登录。
+        let settings = AccountSettings {
+            proxy: proxy(socks_replies(&[0, 0xff]).await),
+            ..settings
+        };
+        let secrets = [
+            (CredentialField::RefreshToken, "refresh"),
+            (CredentialField::ProxyPassword, "p"),
+        ];
+        add(&engine, "b@outlook.com", settings, &secrets).await;
+        let id = engine.accounts().await.unwrap()[0].id;
+        let err = engine.connector(id).await.unwrap().imap().await;
+        assert_eq!(err.err().unwrap().code(), "proxy_auth");
+    }
+
     #[tokio::test]
     async fn proxy_login_moves_with_the_account() {
         let dir = tempfile::tempdir().unwrap();

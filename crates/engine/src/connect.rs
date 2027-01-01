@@ -2,14 +2,15 @@
 
 use std::sync::Arc;
 
+use ma_auth::TokenError;
 use ma_mail::{
     imap::{Credentials, ImapConfig, ImapError, ImapSession},
     smtp::{SmtpConfig, SmtpError, SmtpSession},
 };
-use ma_net::Dialer;
+use ma_net::{DialError, Dialer};
 use ma_store::{Account, AccountSettings, CredentialField, credentials};
 
-use crate::{EngineError, shared::Shared};
+use crate::{BrokerError, EngineError, shared::Shared};
 
 /// 一个账号的连接参数。可以复制给多个任务使用。
 #[derive(Clone)]
@@ -62,12 +63,24 @@ impl Connector {
         account: &Account,
         rejected: Option<Credentials>,
     ) -> Result<Credentials, EngineError> {
-        if let Some(broker) = self.shared.broker(account)? {
+        if let Some(broker) = self.shared.broker(account).await? {
             let rejected = match &rejected {
                 Some(Credentials::Token(token)) => Some(token.as_str()),
                 _ => None,
             };
-            return Ok(Credentials::Token(broker.access_token(rejected).await?));
+            let token = match broker.access_token(rejected).await {
+                Err(err @ BrokerError::Token(TokenError::Transient(_))) => {
+                    // 代理密码可能在此期间失效，HTTP 客户端说不清原因。
+                    if let Some(proxy) = &account.settings.proxy
+                        && let Err(refused @ DialError::ProxyAuth(_)) = proxy.negotiate().await
+                    {
+                        return Err(EngineError::Proxy(refused));
+                    }
+                    return Err(err.into());
+                }
+                other => other?,
+            };
+            return Ok(Credentials::Token(token));
         }
         let (vault, id) = (self.shared.vault()?, account.id);
         let stored = self

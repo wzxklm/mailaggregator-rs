@@ -7,6 +7,8 @@ use crate::Socks5Proxy;
 
 /// 构造 HTTP 客户端。与邮件连接使用同一份 TLS 配置和同一个代理。
 ///
+/// `proxy` 须为 [`Socks5Proxy::negotiate`] 的结果。
+///
 /// 不读取系统代理设置：是否走代理只由账号设置决定，避免流量走向与用户预期不一致。
 pub fn http_client(
     tls: &Arc<ClientConfig>,
