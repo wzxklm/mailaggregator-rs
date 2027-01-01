@@ -293,7 +293,8 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
           VERSION: ${{ needs.version.outputs.version }}
         run: |
-          rm -rf packages/screenshots
+          # 部分重跑时，上次由本任务生成的 release 也会被下载，不能混入。
+          rm -rf packages/screenshots packages/release
           mkdir files && find packages -type f -exec mv {} files/ \;
           if [[ -z $KEY ]]; then
             if [[ $GITHUB_REF_TYPE == tag ]]; then
