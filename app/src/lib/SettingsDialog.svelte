@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount, untrack } from 'svelte'
+  import { onDestroy, onMount, untrack } from 'svelte'
   import {
     api,
     MIN_EXPORT_PASSWORD,
@@ -16,6 +16,8 @@
   let { tab: first }: { tab: 'general' | 'ai' | 'transfer' } = $props()
 
   let tab = $state(untrack(() => first))
+  let open = true
+  onDestroy(() => (open = false))
   let ai: AiSettings | undefined = $state()
   let hasKey = $state(false)
   let key = $state('')
@@ -159,7 +161,7 @@
       </label>
       <div class="row">
         <span class="grow small muted">{t('settings.version', { version: app.status?.version ?? '' })}</span>
-        <button type="button" disabled={app.checkingUpdate} onclick={() => app.checkUpdate(true)}>
+        <button type="button" disabled={app.checkingUpdate} onclick={() => app.checkUpdate(() => open && tab === 'general')}>
           {app.checkingUpdate ? t('update.checking') : t('update.check')}
         </button>
         {#if !app.status?.mobile}

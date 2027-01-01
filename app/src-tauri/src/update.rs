@@ -241,9 +241,7 @@ mod platform {
     }
 
     /// 安装类型由打包工具写入程序。从源码构建的程序没有标记，绝不能被安装包覆盖。
-    fn is_replaceable(
-        #[cfg_attr(not(target_os = "linux"), allow(unused))] app: &AppHandle,
-    ) -> bool {
+    fn is_replaceable(app: &AppHandle) -> bool {
         match bundle_type() {
             Some(BundleType::Nsis) => cfg!(windows),
             Some(BundleType::Deb) => Path::new(PKEXEC).exists(),
@@ -254,7 +252,9 @@ mod platform {
                 .as_ref()
                 .and_then(|path| Path::new(path).parent())
                 .is_some_and(|dir| tempfile::tempfile_in(dir).is_ok()),
-            Some(BundleType::App) => std::env::current_exe().is_ok_and(|path| in_app_bundle(&path)),
+            // 路径中有符号链接时 Tauri 拒绝提供，更新和重启也都不能进行。
+            Some(BundleType::App) => tauri::process::current_binary(&tauri::Manager::env(app))
+                .is_ok_and(|path| in_app_bundle(&path)),
             _ => false,
         }
     }
@@ -414,7 +414,10 @@ mod platform {
         data: Arc<Vec<u8>>,
     ) -> Result<(), EngineError> {
         let dir = work_dir(app);
+        // 用户可能连续点击。前一次交给系统之后才能开始下一次，否则会互相破坏文件。
+        static SUBMITTING: Mutex<()> = Mutex::new(());
         let result = blocking(move || {
+            let _guard = lock(&SUBMITTING);
             let path = save(&dir, "update.apk", &data)
                 .map_err(|err| EngineError::UpdateInstall(err.to_string()))?;
             let result = android::install_package(&path);

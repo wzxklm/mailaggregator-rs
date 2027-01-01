@@ -13,6 +13,7 @@ A multi-account email client for Windows, Linux, macOS and Android, written in R
 - Translate and summarize messages through any OpenAI-compatible service, using your own endpoint and key
 - Two-step verification codes (TOTP)
 - Export accounts and two-step codes to an encrypted file and import them on another device (passwords and sign-in tokens included)
+- Checks for new versions and updates itself; automatic checks can be turned off
 - English and Chinese interface
 
 Passwords, tokens and two-step verification secrets are stored encrypted, and the master key is kept in the system keystore (Windows Credential Manager, macOS Keychain, Linux Secret Service, Android Keystore). Mail is stored unencrypted in a local database. Message bodies are shown in an isolated view that runs no scripts and blocks remote images by default.
@@ -27,6 +28,8 @@ Download from [Releases](https://github.com/wzxklm/mailaggregator-rs/releases):
 | macOS 11 or later | `*.dmg` (`aarch64` for Apple silicon, `x64` for Intel) | Not notarized by Apple: allow it in “System Settings → Privacy & Security” |
 | Linux | `*.deb` or `*.AppImage` | Requires glibc 2.35 or later. Without Secret Service, you can use a master password instead |
 | Android 7 or later | `*.apk` | Allow installing apps from unknown sources |
+
+Versions 0.2.0 and earlier cannot update themselves, so install the next version by hand once; your accounts and mail are kept. The app checks for updates at startup and once a day after that. It connects to GitHub directly, not through an account proxy. You decide whether to install an update, and you can turn the checks off in Settings. Because the app has no Apple certificate, macOS asks for your login password to access the keychain the first time you open the app after each update: choose “Always Allow”.
 
 Each release includes `SHA256SUMS` for verifying downloads. The SHA-256 of the APK signing certificate is `fa6ebb7e7413c01832b8d39a6303359e6e75129f0c53544e458049ed2b178aa1`.
 
@@ -53,9 +56,9 @@ The project layout and test commands are described in [CLAUDE.md](CLAUDE.md) (in
 1. Change `version` in `Cargo.toml`. It is the only place the version is set.
 2. Optional: push a branch whose name starts with `release/` to build and check the packages without creating a release.
 3. Push a tag with the same version, for example `v0.1.0`.
-4. GitHub Actions builds and checks the packages for every platform, then creates a draft release. Review it and publish it by hand.
+4. GitHub Actions builds and checks the packages for every platform, then creates a draft release. Review it and publish it by hand; users are offered the update only after that.
 
-Windows and macOS signing certificates are optional. The Android signing key is required when pushing a tag. The repository secrets needed are listed at the top of [`release.yml`](.github/workflows/release.yml). If the Android key is lost, installed copies can no longer be updated, so keep a backup.
+Windows and macOS signing certificates are optional. The Android signing key and the update signing key are required when pushing a tag. The repository secrets needed are listed at the top of [`release.yml`](.github/workflows/release.yml). If either key is lost, installed copies can no longer be updated, so keep backups.
 
 ## License
 

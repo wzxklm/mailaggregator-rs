@@ -10,6 +10,7 @@ MailAggregator 的 Rust 重写：一套代码支持 Windows、Linux、macOS、An
 - `app/src-tauri`：Tauri 适配层；`app/src`：Svelte 界面，中英双语在 `src/lib/i18n.ts`
 - `app/src/lib/app.svelte.ts`：界面状态与全部操作的唯一入口；新增错误代号时须在 `i18n.ts` 补译文（有测试检查）
 - `app/src-tauri/gen/android`：Android 工程，已入库并手工修改，不要重新生成。后台接收在 `Background.kt` 和 `Services.kt`，与 Rust 的接口只有 `NativeCore.kt` 和 `src/android.rs`
+- 应用内更新：网络部分在 `crates/engine/src/update.rs`（读取发布资产 `latest.json`，由 `scripts/update-manifest.mjs` 签名生成）；安装在 `app/src-tauri/src/update.rs` 和 `Updater.kt`。任何失败都必须报错，不能显示成“已是最新”
 - 版本号只写在根目录 `Cargo.toml`；推送 `v*` 标签触发 `release.yml`
 
 约定：
@@ -32,6 +33,8 @@ cd app && npm run build && npm run test:ui   # 界面测试，Rust 端由 tests/
 cd app && npx tauri dev                      # 在 noVNC 中查看窗口
 cd app && npx tauri build --debug --no-bundle
 scripts/with-keyring.sh scripts/self-test.sh target/debug/mailaggregator   # 真实窗口自检
+# 更新测试：构建 0.0.1 和 0.0.2 两个 AppImage 并实际更新，约 2 分钟；其他安装方式只在 CI 中测试
+xvfb-run -a scripts/with-keyring.sh scripts/update-test.sh appimage
 ```
 
 本地没有 Android SDK、Windows 和 macOS，这些平台由 GitHub Actions（`.github/workflows/ci.yml`）编译和测试。先在开发分支上运行 `gh workflow run ci.yml --ref <分支>`，通过后快进合并到 `main`；已通过的提交在 `main` 上会自动跳过。

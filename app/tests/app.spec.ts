@@ -501,3 +501,44 @@ test('can retry after denying access to the keystore', async ({ page }) => {
   await page.getByRole('button', { name: '重试' }).click()
   await expect.poll(() => calls(page, 'unlock')).toHaveLength(1)
 })
+
+test('a late check never replaces a message being written', async ({ page }) => {
+  await open(page, { checkUpdates: false, update: {} })
+  await page.evaluate(() => {
+    ;(window as any).nextUpdate = new Promise((resolve) => ((window as any).found = resolve))
+  })
+  await page.getByRole('button', { name: '设置', exact: true }).click()
+  await page.getByRole('button', { name: '检查更新' }).click()
+  await page.getByRole('dialog').getByRole('button', { name: '关闭' }).click()
+  await page.getByRole('button', { name: '写信' }).first().click()
+  await page.getByLabel('主题').fill('draft')
+  await page.evaluate(() => (window as any).found({ version: '9.0.0', installable: true, notice: null }))
+  await expect(page.getByText('新版本 9.0.0').first()).toBeAttached()
+  await expect(page.getByLabel('主题')).toHaveValue('draft')
+})
+
+test('a downloaded update stays reachable and gives way to a newer one', async ({ page }) => {
+  await open(page, { skippedVersion: '9.0.0', update: {} })
+  const check = async () => {
+    await page.getByRole('button', { name: '设置', exact: true }).click()
+    await page.getByRole('button', { name: '检查更新' }).click()
+  }
+  const close = () => page.getByRole('dialog').getByRole('button', { name: '关闭' }).click()
+  await check()
+  await page.getByRole('button', { name: '更新', exact: true }).click()
+  await close()
+  await finishDownload(page)
+  await expect(page.getByRole('button', { name: '安装更新' })).toBeVisible()
+
+  // 再次检查到同一版本时不必重新下载。
+  await check()
+  await expect(page.getByRole('button', { name: '安装并重启' })).toBeVisible()
+  await close()
+
+  await page.evaluate(() => {
+    ;(window as any).nextUpdate = { version: '9.1.0', installable: true, notice: null }
+  })
+  await check()
+  await expect(page.getByRole('dialog')).toContainText('可以更新到 9.1.0')
+  await expect(page.getByRole('button', { name: '更新', exact: true })).toBeEnabled()
+})

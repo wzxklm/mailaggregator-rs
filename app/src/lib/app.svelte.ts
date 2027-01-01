@@ -542,6 +542,8 @@ class App {
   /** 需要提示用户的新版本。 */
   get newVersion(): string | undefined {
     const version = this.update?.version
+    // 已跳过的版本也可以手动更新，此后必须能找到它。
+    if (this.updateStage !== 'idle') return version
     return version === this.status?.preferences.skippedVersion ? undefined : version
   }
 
@@ -549,23 +551,35 @@ class App {
   #watchUpdates() {
     clearInterval(this.#updateTimer)
     const check = () => {
-      if (this.status?.preferences.checkUpdates) void this.checkUpdate(false)
+      if (this.status?.preferences.checkUpdates) void this.checkUpdate()
     }
     this.#updateTimer = setInterval(check, DAY)
     check()
   }
 
-  /** `manual` 为用户主动检查：总是给出结果，包括已跳过的版本。自动检查失败只由核心记录日志。 */
-  async checkUpdate(manual: boolean) {
-    if (this.updateStage !== 'idle') {
-      if (manual) this.dialog = { kind: 'update' }
-      return
+  /**
+   * 用户主动检查时提供 `waiting`，总会得到结果，包括已跳过的版本。它表示用户是否还在原处等待：
+   * 检查可能需要很久，不能用更新对话框顶掉此时正在写的邮件。
+   * 自动检查失败只由核心记录日志。
+   */
+  async checkUpdate(waiting?: () => boolean) {
+    const manual = waiting !== undefined
+    const show = () => {
+      if (waiting?.()) this.dialog = { kind: 'update' }
+      else if (manual) this.notify(t('update.available', { version: this.update?.version ?? '' }))
     }
+    if (this.updateStage === 'downloading' || this.updateStage === 'installing') return show()
     if (this.checkingUpdate) return
     this.checkingUpdate = true
     try {
-      this.update = (await api.checkUpdate()) ?? undefined
-      if (manual && this.update) this.dialog = { kind: 'update' }
+      const found = (await api.checkUpdate()) ?? undefined
+      // 已下载的版本一直没有安装时，可能又有了更新的版本。等待期间用户也可能开始了下载。
+      const downloaded = this.updateStage !== 'idle'
+      if (this.updateStage === 'ready' && found && found.version !== this.update?.version) {
+        this.update = found
+        this.updateStage = 'idle'
+      } else if (!downloaded) this.update = found
+      if (this.update) show()
       else if (manual) this.notify(t('update.none'))
     } catch (error) {
       if (manual) this.fail(error)
@@ -593,7 +607,7 @@ class App {
       if (this.dialog?.kind !== 'update') return
     }
     if (this.updateStage === 'downloading') return
-    // 手机上可以重复点击：系统窗口被划掉后，原来的安装不会再有结果。
+    // 手机上可以重复点击：系统窗口被划掉后不会有结果。
     const turn = ++this.#installTurn
     this.updateStage = 'installing'
     await this.act(api.installUpdate)

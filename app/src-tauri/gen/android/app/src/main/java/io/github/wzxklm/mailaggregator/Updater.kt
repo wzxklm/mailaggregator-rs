@@ -15,7 +15,8 @@ import java.io.IOException
 
 /** 安装应用自身的更新。下载和校验由 Rust 完成，签名证书由系统核对。 */
 object Updater {
-  private const val INSTALLING = "installing"
+  private const val SESSION = "session"
+  private const val NONE = -1
 
   private fun preferences(context: Context) =
       context.getSharedPreferences("update", Context.MODE_PRIVATE)
@@ -28,7 +29,8 @@ object Updater {
   fun install(context: Context, apk: File): String {
     val installer = context.packageManager.packageInstaller
     return try {
-      // 上一次没有完成的安装不会再有结果。
+      // 放弃上一次没有完成的安装时，系统会送来它的失败结果。先清除会话号，使它被忽略。
+      forget(context)
       for (old in installer.mySessions) abandon(installer, old.sessionId)
       val params =
           PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
@@ -42,7 +44,7 @@ object Updater {
             apk.inputStream().use { it.copyTo(output) }
             session.fsync(output)
           }
-          preferences(context).edit(commit = true) { putBoolean(INSTALLING, true) }
+          preferences(context).edit(commit = true) { putInt(SESSION, id) }
           session.commit(result(context, id).intentSender)
         }
       } catch (e: Exception) {
@@ -76,13 +78,18 @@ object Updater {
 
   private fun describe(e: Exception) = "${e.javaClass.simpleName}: ${e.message}"
 
-  /** 安装没有完成。 */
-  fun failed(context: Context) = preferences(context).edit { remove(INSTALLING) }
+  /** 是否为当前这次安装的消息。 */
+  fun isCurrent(context: Context, intent: Intent): Boolean {
+    val current = preferences(context).getInt(SESSION, NONE)
+    return current != NONE && intent.getIntExtra(PackageInstaller.EXTRA_SESSION_ID, NONE) == current
+  }
+
+  fun forget(context: Context) = preferences(context).edit(commit = true) { remove(SESSION) }
 
   /** 新版本已经装好。安装时应用会退出，而且系统不会重新打开它。 */
   fun onReplaced(context: Context) {
-    if (!preferences(context).getBoolean(INSTALLING, false)) return
-    failed(context)
+    if (!preferences(context).contains(SESSION)) return
+    forget(context)
     Notifier.update(context, R.string.update_done)
   }
 }
@@ -94,11 +101,12 @@ class InstallReceiver : BroadcastReceiver() {
         intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)
     val message = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE).orEmpty()
     Log.i("MailAggregator", "install status $status $message")
+    if (!Updater.isCurrent(context, intent)) return
     when (status) {
       PackageInstaller.STATUS_PENDING_USER_ACTION -> confirm(context, intent)
       PackageInstaller.STATUS_SUCCESS -> NativeCore.installFinished("")
       else -> {
-        Updater.failed(context)
+        Updater.forget(context)
         // 安全检查未通过时也是 ABORTED，只有这种说明才表示用户拒绝。
         val refused =
             status == PackageInstaller.STATUS_FAILURE_ABORTED &&

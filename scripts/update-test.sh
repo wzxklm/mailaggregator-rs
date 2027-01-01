@@ -17,7 +17,8 @@ fi
 port=18480
 # 编译时写入程序，正式版没有这个设置。
 export MA_UPDATE_REPOSITORY=http://127.0.0.1:$port
-work=$(mktemp -d)
+# macOS 的临时目录是符号链接，Tauri 不允许从这样的路径重启。
+work=$(cd "$(mktemp -d)" && pwd -P)
 server=
 cleanup() {
   [[ -z $server ]] || kill "$server" 2>/dev/null || true

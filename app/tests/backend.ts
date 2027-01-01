@@ -231,7 +231,8 @@ function install(options: Options) {
       return id
     },
     check_update: () =>
-      options.update ? { version: '9.0.0', installable: true, notice: null, ...options.update } : null,
+      (window as any).nextUpdate ??
+      (options.update ? { version: '9.0.0', installable: true, notice: null, ...options.update } : null),
     // 由测试决定何时完成。
     download_update: () => new Promise<void>((resolve) => ((window as any).downloaded = resolve)),
     'plugin:app|register_listener': ({ event, handler }) =>

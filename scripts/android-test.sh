@@ -226,14 +226,28 @@ wait_until "识别出用户拒绝安装" 30 install_log "install status 3 INSTAL
 [[ $(installed_at) == "$first" ]] || fail "拒绝后不应安装"
 wait_until "拒绝后回到应用" 15 on_top
 
+# 系统窗口没有得到回答时再次安装：旧会话被放弃，它的结果不影响新的安装。
 broadcast --es step install
+confirming() { adb shell dumpsys activity activities | grep -E "ResumedActivity" | grep -q packageinstaller; }
+wait_until "系统请求确认" 60 confirming
+broadcast --es step install
+wait_until "旧的安装已放弃" 60 install_log "Session was abandoned"
+# 连同前面两次，共请求确认三次。等新窗口盖住旧窗口后再点。
+asked_again() { [[ $(adb logcat -d -s MailAggregator:I | grep -c "install status -1") == 3 ]]; }
+wait_until "系统再次请求确认" 60 asked_again
+sleep 3
 tap_button Update
 wait_until "系统已替换应用" 90 replaced
 wait_until "提示更新完成" 30 notified "MailAggregator was updated"
 tap_notification "MailAggregator was updated"
 wait_until "更新后打开界面" 30 on_top
 adb shell input keyevent HOME
-wait_until "回到桌面" 15 not_on_top
+# 切回桌面后应用稍晚才会得知，在此之前它仍认为界面可见，不弹通知。
+stopped() {
+  adb shell dumpsys activity activities |
+    awk -v name="$app/.MainActivity" '/Hist +#/ { mine = index($0, name) } mine && /state=STOPPED/ { found = 1 } END { exit !found }'
+}
+wait_until "界面已停止" 30 stopped
 mail send after-update
 broadcast --es step sync
 wait_until "更新后账号仍然可用" 90 notified after-update
