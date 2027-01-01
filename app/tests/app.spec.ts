@@ -404,3 +404,100 @@ test('exports with a confirmed password and imports once with one sign-in hint',
   ])
   await expect(importing.getByLabel('导出密码')).toHaveCount(0)
 })
+
+const finishDownload = (page: Page) => page.evaluate(() => (window as any).downloaded())
+
+test('offers a new version and installs it after downloading', async ({ page }) => {
+  await open(page, { update: { notice: 'keychain' } })
+  await page.getByRole('button', { name: '新版本 9.0.0' }).click()
+  const dialog = page.getByRole('dialog', { name: '应用更新' })
+  await expect(dialog).toContainText('可以更新到 9.0.0，当前为 0.0.0')
+  await expect(dialog).toContainText('始终允许')
+  expect(await calls(page, 'download_update')).toHaveLength(0)
+
+  await dialog.getByRole('button', { name: '更新', exact: true }).click()
+  await emit(page, 'update-progress', { received: 1024 * 1024, total: 4 * 1024 * 1024 })
+  await expect(dialog.getByRole('progressbar')).toHaveJSProperty('value', 0.25)
+  expect(await calls(page, 'install_update')).toHaveLength(0)
+  await finishDownload(page)
+  await expect.poll(() => calls(page, 'install_update')).toHaveLength(1)
+})
+
+test('never restarts while the user is writing', async ({ page }) => {
+  await open(page, { update: {} })
+  await page.getByRole('button', { name: '新版本 9.0.0' }).click()
+  await page.getByRole('button', { name: '更新', exact: true }).click()
+  await page.getByRole('button', { name: '关闭' }).click()
+  await page.getByRole('button', { name: '写信' }).first().click()
+  await finishDownload(page)
+  await expect(page.getByRole('button', { name: '安装更新', includeHidden: true })).toBeAttached()
+  expect(await calls(page, 'install_update')).toHaveLength(0)
+
+  await page.getByRole('dialog').getByRole('button', { name: '关闭' }).click()
+  await page.getByRole('button', { name: '安装更新' }).click()
+  await page.getByRole('button', { name: '安装并重启' }).click()
+  await expect.poll(() => calls(page, 'install_update')).toHaveLength(1)
+  expect(await calls(page, 'download_update')).toHaveLength(1)
+})
+
+test('hides a skipped version until the user checks again', async ({ page }) => {
+  await open(page, { update: {} })
+  await page.getByRole('button', { name: '新版本 9.0.0' }).click()
+  await page.getByRole('button', { name: '跳过此版本' }).click()
+  await expect(page.getByRole('button', { name: '新版本 9.0.0' })).toHaveCount(0)
+  const [saved] = await calls(page, 'save_preferences')
+  expect(saved.preferences.skippedVersion).toBe('9.0.0')
+
+  await page.getByRole('button', { name: '设置', exact: true }).click()
+  await page.getByRole('button', { name: '检查更新' }).click()
+  await expect(page.getByRole('dialog', { name: '应用更新' })).toBeVisible()
+})
+
+test('checks only on request when automatic checks are off', async ({ page }) => {
+  await open(page, { checkUpdates: false, update: { installable: false } })
+  await expect(page.getByText('Subject 1-0')).toBeVisible()
+  expect(await calls(page, 'check_update')).toHaveLength(0)
+  await page.getByRole('button', { name: '设置', exact: true }).click()
+  await page.getByRole('button', { name: '检查更新' }).click()
+  const dialog = page.getByRole('dialog', { name: '应用更新' })
+  await expect(dialog).toContainText('不支持自动更新')
+  await expect(dialog.getByRole('button', { name: '更新', exact: true })).toHaveCount(0)
+  await dialog.getByRole('button', { name: '打开发布页' }).click()
+  expect(await calls(page, 'open_release_page')).toHaveLength(1)
+})
+
+test('stays quiet when an automatic check fails but explains a manual one', async ({ page }) => {
+  await open(page, { errors: { check_update: 'update_network' } })
+  await expect(page.getByText('Subject 1-0')).toBeVisible()
+  await expect.poll(() => calls(page, 'check_update')).toHaveLength(1)
+  await expect(page.getByText('无法连接 GitHub')).toHaveCount(0)
+
+  await open(page, { checkUpdates: false, errors: { check_update: 'update_network' } })
+  await page.getByRole('button', { name: '设置', exact: true }).click()
+  await page.getByRole('button', { name: '检查更新' }).click()
+  await expect(page.getByText('无法连接 GitHub')).toBeVisible()
+  await expect(page.getByText('已是最新版本')).toHaveCount(0)
+  await page.getByRole('button', { name: '检查更新' }).click()
+  await expect(page.getByText('已是最新版本')).toBeVisible()
+})
+
+test('asks for the install permission on a phone', async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 640 })
+  await open(page, { mobile: true, update: {}, errors: { download_update: 'update_permission' } })
+  await page.getByRole('button', { name: /文件夹.*新版本 9\.0\.0/ }).click()
+  await page.getByRole('button', { name: '新版本 9.0.0' }).click()
+  await page.getByRole('button', { name: '更新', exact: true }).click()
+  await page.getByRole('button', { name: '打开设置' }).click()
+  await expect.poll(() => calls(page, 'open_install_settings')).toHaveLength(1)
+  // 授权后回来再点一次。
+  await page.getByRole('button', { name: '更新', exact: true }).click()
+  await expect.poll(() => calls(page, 'download_update')).toHaveLength(2)
+  await finishDownload(page)
+  await expect.poll(() => calls(page, 'install_update')).toHaveLength(1)
+})
+
+test('can retry after denying access to the keystore', async ({ page }) => {
+  await open(page, { vault: 'unavailable' })
+  await page.getByRole('button', { name: '重试' }).click()
+  await expect.poll(() => calls(page, 'unlock')).toHaveLength(1)
+})

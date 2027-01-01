@@ -12,7 +12,10 @@ use serde::{Deserialize, Serialize};
 use url::Url;
 use zeroize::Zeroizing;
 
-use crate::{Engine, EngineError};
+use crate::{
+    Engine, EngineError,
+    http::{BodyError, read_body},
+};
 
 const SETTINGS: &str = "ai";
 const API_KEY: &str = "ai_api_key";
@@ -149,15 +152,14 @@ impl Engine {
             request = request.bearer_auth(key.as_str());
         }
         let network = |err: reqwest::Error| EngineError::AiNetwork(err.without_url());
-        let mut response = request.send().await.map_err(network)?;
+        let response = request.send().await.map_err(network)?;
         let status = response.status();
-        let mut bytes = Vec::new();
-        while let Some(chunk) = response.chunk().await.map_err(network)? {
-            if bytes.len() + chunk.len() > MAX_RESPONSE {
-                return Err(EngineError::AiResponse);
-            }
-            bytes.extend_from_slice(&chunk);
-        }
+        let bytes = read_body(response, MAX_RESPONSE, |_| ())
+            .await
+            .map_err(|err| match err {
+                BodyError::Network(err) => network(err),
+                BodyError::TooLarge => EngineError::AiResponse,
+            })?;
         if !status.is_success() {
             return Err(EngineError::AiStatus {
                 status: status.as_u16(),

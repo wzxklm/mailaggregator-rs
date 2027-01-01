@@ -3,6 +3,9 @@
     <string name="main_activity_title" translatable="false">"MailAggregator"</string>
     <string name="channel_mail">New mail</string>
     <string name="channel_status">Background status</string>
+    <string name="channel_update">App updates</string>
+    <string name="update_done">MailAggregator was updated. Tap to open</string>
+    <string name="update_confirm">Tap to finish updating MailAggregator</string>
     <string name="realtime_title">Receiving mail in real time</string>
     <string name="sign_in_title">Waiting for you to sign in in the browser</string>
     <plurals name="new_messages">

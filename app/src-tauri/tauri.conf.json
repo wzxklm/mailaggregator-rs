@@ -37,5 +37,12 @@
     "licenseFile": "../../LICENSE",
     "macOS": { "signingIdentity": "-", "minimumSystemVersion": "11.0" },
     "android": { "minSdkVersion": 24 }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDM2RkI5NzkwNDQ2QzQ0QzkKUldUSlJHeEVrSmY3TnZXSUFSRFo5T1dIaURINUdSb2IxWmZUM3NZTDBzT0x1MjhCVGRtci9FY3UK",
+      "endpoints": ["https://github.com/wzxklm/mailaggregator-rs/releases/latest/download/latest.json"],
+      "requireSignedVersion": true
+    }
   }
 }

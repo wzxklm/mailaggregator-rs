@@ -16,7 +16,7 @@ use ma_store::{
 use reqwest::dns::{Addrs, Name, Resolve, Resolving};
 use url::{Host, Url};
 
-use crate::{Engine, EngineError};
+use crate::{Engine, EngineError, http::read_body};
 
 const MAX_IMAGE: usize = 10 * 1024 * 1024;
 
@@ -206,18 +206,11 @@ impl Engine {
         let proxy = self.account(account).await?.settings.proxy;
         let client = image_client(self.shared().tls.clone(), proxy.as_ref())?;
         let fetch = async {
-            let mut response = client.get(url.clone()).send().await.ok()?;
+            let response = client.get(url.clone()).send().await.ok()?;
             if !response.status().is_success() {
                 return None;
             }
-            let mut body = Vec::new();
-            while let Some(chunk) = response.chunk().await.ok()? {
-                if body.len() + chunk.len() > MAX_IMAGE {
-                    return None;
-                }
-                body.extend_from_slice(&chunk);
-            }
-            Some(body)
+            read_body(response, MAX_IMAGE, |_| ()).await.ok()
         };
         let body = tokio::time::timeout(Duration::from_secs(30), fetch)
             .await

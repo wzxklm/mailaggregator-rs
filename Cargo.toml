@@ -31,7 +31,8 @@ sha1 = "0.10"
 hmac = "0.12"
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }
-url = "2"
+url = { version = "2", features = ["serde"] }
+semver = { version = "1", features = ["serde"] }
 reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "socks", "http2"] }
 mail-parser = { version = "1.0.6", features = ["full_encoding"] }
 mail-builder = "2.0.2"

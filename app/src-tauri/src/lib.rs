@@ -13,6 +13,7 @@ mod render;
 mod self_test;
 #[cfg(desktop)]
 mod tray;
+mod update;
 
 use std::path::{Path, PathBuf};
 
@@ -238,6 +239,7 @@ pub fn run() {
             show_main(app)
         }))
         .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(tray::Tray::default());
     let app = builder
         .plugin(tauri_plugin_opener::init())
@@ -247,6 +249,7 @@ pub fn run() {
         .manage(Mailview::default())
         .manage(SelfTest::default())
         .manage(Session::default())
+        .manage(update::Updates::default())
         .register_asynchronous_uri_scheme_protocol(mailview::SCHEME, |ctx, request, responder| {
             if ctx.webview_label() != MAIN {
                 return responder.respond(mailview::forbidden());
@@ -324,6 +327,11 @@ pub fn run() {
             commands::request_notifications,
             commands::open_battery_settings,
             commands::leave,
+            commands::check_update,
+            commands::download_update,
+            commands::install_update,
+            commands::open_install_settings,
+            commands::open_release_page,
         ])
         .setup(|app| {
             #[cfg(target_os = "android")]
@@ -333,6 +341,7 @@ pub fn run() {
             // Android 在 `NativeCore.init` 中已经初始化。
             #[cfg(desktop)]
             logging::init(&log_dir(&data_dir));
+            update::clean(&data_dir);
             app.manage(DataDir(data_dir));
 
             main_window(app.handle()).build()?;

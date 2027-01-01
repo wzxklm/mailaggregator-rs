@@ -19,6 +19,7 @@ tauri = { version = "~2.13.1", features = [] }
 thiserror.workspace = true
 tracing.workspace = true
 serde.workspace = true
+serde_json.workspace = true
 tokio.workspace = true
 rand.workspace = true
 chrono.workspace = true
@@ -38,6 +39,9 @@ android_log-sys = "0.3"
 tauri = { version = "~2.13.1", features = ["tray-icon", "linux-ksni"] }
 tauri-plugin-notification = "2"
 tauri-plugin-single-instance = "2"
+# 只用于选择安装包、校验签名和替换文件；下载由核心完成，因此不需要它的网络功能。
+tauri-plugin-updater = { version = "2.14", default-features = false }
+tempfile.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 futures-util.workspace = true

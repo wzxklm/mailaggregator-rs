@@ -7,6 +7,6 @@ mod stream;
 mod tls;
 
 pub use dial::{DialError, Dialer, Endpoint, Security, Socks5Proxy};
-pub use http::http_client;
+pub use http::{download_client, http_client};
 pub use stream::MailStream;
 pub use tls::{client_config, client_config_with_roots};

@@ -51,6 +51,9 @@
     </button>
   {:else if vault === 'unavailable'}
     <p>{t('vault.unavailable.text')}</p>
+    <!-- 用户在系统弹窗中拒绝访问时也会到这里，必须可以重来。 -->
+    <p class="small muted">{t('vault.unavailable.retry')}</p>
+    <button type="button" disabled={busy} onclick={() => run(api.unlock)}>{t('app.retry')}</button>
     <form class="stack" onsubmit={(event) => submit(event, () => api.createPassphrase(passphrase))}>
       <label class="field">
         <span>{t('vault.passphrase')}</span>

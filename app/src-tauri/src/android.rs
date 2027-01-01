@@ -8,7 +8,7 @@ use std::{
     ffi::CString,
     io,
     panic::{AssertUnwindSafe, catch_unwind},
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{
         Arc, OnceLock, PoisonError,
         atomic::{AtomicBool, Ordering},
@@ -22,7 +22,7 @@ use jni::{
     sys::{jboolean, jlong, jstring},
 };
 use ma_engine::{
-    Engine, Event,
+    Engine, EngineError, Event,
     ma_store::{AndroidContext, KeyStore, KeyStoreError, MessageInfo, android_keystore},
 };
 use tokio::sync::{
@@ -159,6 +159,50 @@ pub fn notify_summary(count: usize) {
         env.call_static_method(class, "notifySummary", "(I)V", &[JValue::from(count)])
             .map(drop)
     });
+}
+
+// ---- 安装更新 ----
+
+type InstallResult = Result<(), EngineError>;
+
+/// 正在等待的安装。再次安装时替换，原先的等待者得到“已取消”。
+static INSTALL: std::sync::Mutex<Option<oneshot::Sender<InstallResult>>> =
+    std::sync::Mutex::new(None);
+
+/// 用户是否允许本应用安装应用。
+pub fn can_install() -> bool {
+    call("canInstall", |env, class| {
+        env.call_static_method(class, "canInstall", "()Z", &[])?.z()
+    })
+    .unwrap_or(false)
+}
+
+pub fn open_install_settings() {
+    call_plain("openInstallSettings");
+}
+
+/// 把 APK 交给系统，系统随后请用户确认。返回后文件即可删除。
+///
+/// 得到的接收端在安装失败或用户取消时收到结果。
+pub fn install_package(path: &Path) -> Result<oneshot::Receiver<InstallResult>, EngineError> {
+    let (tx, rx) = oneshot::channel();
+    // 结果可能在下面的调用返回之前就到达。
+    *INSTALL.lock().unwrap_or_else(PoisonError::into_inner) = Some(tx);
+    let error = call("installUpdate", |env, class| {
+        let path = env.new_string(path.to_string_lossy())?;
+        let signature = "(Ljava/lang/String;)Ljava/lang/String;";
+        let error = env
+            .call_static_method(class, "installUpdate", signature, &[JValue::from(&path)])?
+            .l()?;
+        Ok(String::from(env.get_string(&JString::from(error))?))
+    });
+    match error {
+        Some(error) if error.is_empty() => Ok(rx),
+        Some(error) => Err(EngineError::UpdateInstall(error)),
+        None => Err(EngineError::UpdateInstall(
+            "the system interface is not available".into(),
+        )),
+    }
 }
 
 /// 存在期间保持进程运行，用于等待浏览器授权。
@@ -362,6 +406,32 @@ pub extern "system" fn Java_io_github_wzxklm_mailaggregator_NativeCore_openMessa
     id: jlong,
 ) {
     guard((), || notify::request_open(id));
+}
+
+/// 安装结束。`error` 为空表示成功，`cancelled` 表示用户拒绝。
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_wzxklm_mailaggregator_NativeCore_installFinished<'l>(
+    mut env: JNIEnv<'l>,
+    _class: JClass<'l>,
+    error: JString<'l>,
+) {
+    guard((), || {
+        let error = env
+            .get_string(&error)
+            .map_or_else(|err| err.to_string(), String::from);
+        let result = match error.as_str() {
+            "" => Ok(()),
+            "cancelled" => Err(EngineError::Cancelled),
+            _ => Err(EngineError::UpdateInstall(error)),
+        };
+        let waiting = INSTALL
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        if let Some(waiting) = waiting {
+            let _ = waiting.send(result);
+        }
+    });
 }
 
 /// 供后台任务验证核心可以独立运行。返回空字符串表示成功，否则为错误说明。

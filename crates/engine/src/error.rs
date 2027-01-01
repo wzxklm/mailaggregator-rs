@@ -71,6 +71,20 @@ pub enum EngineError {
     ExportPasswordShort,
     #[error("不是 MailAggregator 的导出文件，或由更新的版本创建")]
     ExportFormat,
+    #[error("无法连接更新服务器")]
+    UpdateNetwork(#[source] reqwest::Error),
+    #[error("更新服务器返回错误（{0}）")]
+    UpdateStatus(u16),
+    #[error("更新信息无法识别：{0}")]
+    UpdateResponse(String),
+    #[error("安装包不完整或签名不符：{0}")]
+    UpdatePackage(String),
+    #[error("无法安装更新：{0}")]
+    UpdateInstall(String),
+    #[error("系统尚未允许本应用安装更新")]
+    UpdatePermission,
+    #[error("应用所在的位置无法更新：{0}")]
+    UpdateLocation(String),
     #[error("无法加载图片")]
     Image,
     #[error("无法读取文件 {0}")]
@@ -140,6 +154,13 @@ impl EngineError {
             Self::ExportPassword => "export_password",
             Self::ExportPasswordShort => "export_password_short",
             Self::ExportFormat => "export_format",
+            Self::UpdateNetwork(_) => "update_network",
+            Self::UpdateStatus(_) => "update_status",
+            Self::UpdateResponse(_) => "update_response",
+            Self::UpdatePackage(_) => "update_package",
+            Self::UpdateInstall(_) => "update_install",
+            Self::UpdatePermission => "update_permission",
+            Self::UpdateLocation(_) => "update_location",
             Self::Image => "image",
             Self::File(..) => "file",
             Self::Shared(err) => err.code(),

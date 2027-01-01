@@ -97,8 +97,9 @@
       </div>
     {:else}
       <div class="row bar">
-        <button type="button" class="icon phone" aria-label={t('nav.menu')} onclick={() => (app.pane = 'folders')}>
+        <button type="button" class="icon phone menu" aria-label={app.newVersion ? `${t('nav.menu')} · ${t('update.available', { version: app.newVersion })}` : t('nav.menu')} onclick={() => (app.pane = 'folders')}>
           <Menu size={20} />
+          {#if app.newVersion}<span class="badge"></span>{/if}
         </button>
         <h1 class="grow ellipsis">{title}</h1>
         <button type="button" class="icon" title={t('list.sync')} aria-label={t('list.sync')} disabled={app.syncing || app.accounts.length === 0} onclick={() => app.sync()}>
@@ -176,6 +177,20 @@
 </section>
 
 <style>
+  .menu {
+    position: relative;
+  }
+
+  .badge {
+    position: absolute;
+    top: 5px;
+    right: 4px;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--accent);
+  }
+
   section {
     display: flex;
     flex-direction: column;

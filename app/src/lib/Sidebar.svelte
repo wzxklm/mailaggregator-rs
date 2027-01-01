@@ -2,6 +2,7 @@
   import Archive from '@lucide/svelte/icons/archive'
   import ChevronDown from '@lucide/svelte/icons/chevron-down'
   import ChevronRight from '@lucide/svelte/icons/chevron-right'
+  import CircleArrowUp from '@lucide/svelte/icons/circle-arrow-up'
   import FileText from '@lucide/svelte/icons/file-text'
   import FolderIcon from '@lucide/svelte/icons/folder'
   import Inbox from '@lucide/svelte/icons/inbox'
@@ -142,6 +143,12 @@
   </div>
 
   <footer>
+    {#if app.newVersion}
+      <button type="button" class="item update" onclick={() => (app.dialog = { kind: 'update' })}>
+        <CircleArrowUp size={16} />
+        <span>{app.updateStage === 'ready' ? t('update.ready') : t('update.available', { version: app.newVersion })}</span>
+      </button>
+    {/if}
     <button type="button" class="item" onclick={() => (app.dialog = { kind: 'totp' })}>
       <KeyRound size={16} /><span>{t('nav.totp')}</span>
     </button>
@@ -265,6 +272,10 @@
   .add {
     margin-top: 10px;
     color: var(--muted);
+  }
+
+  .update {
+    color: var(--accent);
   }
 
   footer {

@@ -69,8 +69,11 @@ class SyncWorker(context: Context, params: WorkerParameters) : Worker(context, p
 class StartupReceiver : BroadcastReceiver() {
   override fun onReceive(context: Context, intent: Intent) {
     when (intent.action) {
-      Intent.ACTION_BOOT_COMPLETED,
-      Intent.ACTION_MY_PACKAGE_REPLACED -> Background.startIfEnabled(context)
+      Intent.ACTION_BOOT_COMPLETED -> Background.startIfEnabled(context)
+      Intent.ACTION_MY_PACKAGE_REPLACED -> {
+        Background.startIfEnabled(context)
+        Updater.onReplaced(context)
+      }
     }
   }
 }

@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
 import android.util.Log
+import java.io.File
 
 /**
  * 与 Rust 核心的双向接口。不依赖 Activity，后台任务也可以直接使用。
@@ -43,6 +44,9 @@ object NativeCore {
   /** 用户点击了某封邮件的通知。 */
   @JvmStatic external fun openMessage(id: Long)
 
+  /** 更新安装结束。空字符串表示成功，`cancelled` 表示用户拒绝，其余为错误说明。 */
+  @JvmStatic external fun installFinished(error: String)
+
   // ---- 由 Rust 调用 ----
 
   @JvmStatic
@@ -61,6 +65,13 @@ object NativeCore {
   @JvmStatic fun requestNotifications() = MainActivity.withCurrent { it.requestNotifications() }
 
   @JvmStatic fun openBatterySettings() = MainActivity.withCurrent { it.openBatterySettings() }
+
+  @JvmStatic fun canInstall(): Boolean = Updater.canInstall(app)
+
+  @JvmStatic fun openInstallSettings() = MainActivity.withCurrent { it.openInstallSettings() }
+
+  /** 把 APK 交给系统安装。成功交付时返回空字符串，否则返回错误说明。会阻塞。 */
+  @JvmStatic fun installUpdate(path: String): String = Updater.install(app, File(path))
 
   @JvmStatic fun leave() = MainActivity.withCurrent { it.moveTaskToBack(true) }
 

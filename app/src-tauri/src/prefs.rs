@@ -31,6 +31,10 @@ pub struct Preferences {
     /// 总是加载远程图片。发件人可以借此得知邮件已被阅读，因此默认关闭。
     pub remote_images: bool,
     pub verbose_log: bool,
+    /// 自动检查更新。会直接连接 GitHub。
+    pub check_updates: bool,
+    /// 用户选择跳过的版本，不再提示。
+    pub skipped_version: Option<String>,
 }
 
 impl Default for Preferences {
@@ -42,6 +46,8 @@ impl Default for Preferences {
             realtime: false,
             remote_images: false,
             verbose_log: false,
+            check_updates: true,
+            skipped_version: None,
         }
     }
 }

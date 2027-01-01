@@ -14,6 +14,7 @@
   import Sidebar from './lib/Sidebar.svelte'
   import Toasts from './lib/Toasts.svelte'
   import TotpDialog from './lib/TotpDialog.svelte'
+  import UpdateDialog from './lib/UpdateDialog.svelte'
   import VaultGate from './lib/VaultGate.svelte'
 
   const editing = $derived(app.dialog?.kind === 'account' ? app.account(app.dialog.id) : undefined)
@@ -47,6 +48,8 @@
     <SettingsDialog tab={app.dialog.tab} />
   {:else if app.dialog?.kind === 'totp'}
     <TotpDialog />
+  {:else if app.dialog?.kind === 'update' && app.update}
+    <UpdateDialog update={app.update} />
   {:else if app.dialog?.kind === 'move'}
     <MoveDialog {...app.dialog} />
   {/if}

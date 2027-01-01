@@ -24,6 +24,7 @@ use crate::{
     prefs::{self, Locale, Preferences, Session},
     render::{self, Kind, Options},
     self_test,
+    update::{self, UpdateInfo},
 };
 
 /// 附件总大小上限。绝大多数服务商的限制都低于此值。
@@ -681,6 +682,38 @@ pub fn open_log_folder(app: AppHandle) -> Result<()> {
     app.opener()
         .open_path(dir.to_string_lossy(), None::<&str>)
         .map_err(|err| CommandError::new("file", err))
+}
+
+// ---- 更新 ----
+
+/// 查询新版本。已是最新时返回 `null`，无法得知时返回错误。
+#[tauri::command]
+pub async fn check_update(app: AppHandle) -> Result<Option<UpdateInfo>> {
+    Ok(update::check(&app).await?)
+}
+
+/// 下载检查到的版本，进度通过 `update-progress` 事件发送。
+#[tauri::command]
+pub async fn download_update(app: AppHandle) -> Result<()> {
+    Ok(update::download(&app).await?)
+}
+
+/// 安装已下载的版本。成功后应用会重启，Android 上由系统替换。
+#[tauri::command]
+pub async fn install_update(app: AppHandle) -> Result<()> {
+    Ok(update::install(&app).await?)
+}
+
+/// 打开“安装未知应用”的系统设置。仅用于 Android。
+#[tauri::command]
+pub fn open_install_settings() {
+    #[cfg(target_os = "android")]
+    crate::android::open_install_settings();
+}
+
+#[tauri::command]
+pub fn open_release_page(app: AppHandle) {
+    update::open_release_page(&app);
 }
 
 async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Result<T> {

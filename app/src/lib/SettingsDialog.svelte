@@ -43,7 +43,7 @@
     }),
   )
 
-  const toggle = (name: keyof Omit<Preferences, 'language'>) => (event: Event) =>
+  const toggle = (name: keyof Omit<Preferences, 'language' | 'skippedVersion'>) => (event: Event) =>
     app.savePreferences({ [name]: (event.currentTarget as HTMLInputElement).checked })
 
   async function exportNow(event: Event) {
@@ -153,8 +153,15 @@
         <input type="checkbox" checked={preferences.verboseLog} onchange={toggle('verboseLog')} />
         <span>{t('settings.verboseLog')}<br /><span class="small muted">{t('settings.verboseLog.hint')}</span></span>
       </label>
+      <label class="check">
+        <input type="checkbox" checked={preferences.checkUpdates} onchange={toggle('checkUpdates')} />
+        <span>{t('settings.checkUpdates')}<br /><span class="small muted">{t('settings.checkUpdates.hint')}</span></span>
+      </label>
       <div class="row">
         <span class="grow small muted">{t('settings.version', { version: app.status?.version ?? '' })}</span>
+        <button type="button" disabled={app.checkingUpdate} onclick={() => app.checkUpdate(true)}>
+          {app.checkingUpdate ? t('update.checking') : t('update.check')}
+        </button>
         {#if !app.status?.mobile}
           <button type="button" onclick={() => app.act(api.openLogFolder)}>{t('settings.openLogs')}</button>
         {/if}

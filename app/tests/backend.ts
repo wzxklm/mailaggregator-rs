@@ -11,6 +11,10 @@ export interface Options {
   discovery?: unknown
   /** 用户点击通知后要打开的邮件。 */
   openRequest?: number
+  /** 检查到的新版本，省略时表示已是最新。 */
+  update?: { version?: string; installable?: boolean; notice?: string | null }
+  checkUpdates?: boolean
+  skippedVersion?: string
 }
 
 export interface Call {
@@ -130,6 +134,8 @@ function install(options: Options) {
         realtime: false,
         remoteImages: false,
         verboseLog: false,
+        checkUpdates: options.checkUpdates ?? true,
+        skippedVersion: options.skippedVersion ?? null,
       },
       version: '0.0.0',
       mobile: options.mobile ?? false,
@@ -224,6 +230,10 @@ function install(options: Options) {
       openRequest = undefined
       return id
     },
+    check_update: () =>
+      options.update ? { version: '9.0.0', installable: true, notice: null, ...options.update } : null,
+    // 由测试决定何时完成。
+    download_update: () => new Promise<void>((resolve) => ((window as any).downloaded = resolve)),
     'plugin:app|register_listener': ({ event, handler }) =>
       void listeners.push({ event, handler: handler.id, sent: 0 }),
     'plugin:event|listen': ({ event, handler }) => {

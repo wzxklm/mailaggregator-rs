@@ -7,12 +7,14 @@ mod compose;
 mod connect;
 mod error;
 mod event;
+mod http;
 mod operate;
 mod read;
 mod shared;
 mod sync;
 mod totp;
 mod transfer;
+mod update;
 mod worker;
 
 use std::{
@@ -49,6 +51,7 @@ pub use totp::{Algorithm, TotpCode, TotpConfig};
 pub use transfer::{
     ExportOptions, ImportReport, MAX_FILE as MAX_EXPORT_FILE, MIN_PASSWORD as MIN_EXPORT_PASSWORD,
 };
+pub use update::{AndroidPackage, UPDATE_TEST_BUILD, Update, release_page};
 
 pub use base64;
 pub use ma_mail;
@@ -68,6 +71,16 @@ pub enum VaultStatus {
     PassphraseRequired,
     /// 主密钥丢失，需要重新登录所有账号。
     KeyLost,
+}
+
+/// 登录信息靠什么保护，决定重启应用后用户需要做什么。
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Protection {
+    SystemKeystore,
+    Passphrase,
+    /// 只在本次运行期间有效。
+    Session,
 }
 
 #[derive(Clone)]
@@ -267,6 +280,16 @@ impl Engine {
             .await?;
         self.unlocked(Ok(vault));
         Ok(self.vault_status())
+    }
+
+    pub async fn protection(&self) -> Result<Protection, EngineError> {
+        Ok(match self.vault_meta().await? {
+            None => Protection::Session,
+            Some(meta) if meta.protection == ma_store::Protection::Passphrase => {
+                Protection::Passphrase
+            }
+            Some(_) => Protection::SystemKeystore,
+        })
     }
 
     fn unlocked(&self, vault: Result<Vault, VaultStatus>) {

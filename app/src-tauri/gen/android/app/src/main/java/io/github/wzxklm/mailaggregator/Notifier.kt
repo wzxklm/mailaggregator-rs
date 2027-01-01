@@ -16,9 +16,11 @@ object Notifier {
   const val REALTIME_ID = 1
   const val SIGN_IN_ID = 2
   private const val SUMMARY_ID = 3
+  private const val UPDATE_ID = 4
 
   private const val MAIL = "mail"
   private const val STATUS = "status"
+  private const val UPDATE = "update"
 
   fun message(context: Context, id: Long, title: String, text: String) {
     val open = intent(context).putExtra(MESSAGE, id)
@@ -53,6 +55,20 @@ object Notifier {
         .setOngoing(true)
         .setSilent(true)
         .build()
+  }
+
+  /** 更新期间应用会退出，用通知告诉用户下一步。`open` 为空时打开应用。 */
+  fun update(context: Context, @StringRes title: Int, open: Intent? = null) {
+    channel(context, UPDATE, R.string.channel_update, NotificationManagerCompat.IMPORTANCE_DEFAULT)
+    val pending = PendingIntent.getActivity(context, UPDATE_ID, open ?: intent(context), FLAGS)
+    val notification =
+        NotificationCompat.Builder(context, UPDATE)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle(context.getString(title))
+            .setContentIntent(pending)
+            .setAutoCancel(true)
+            .build()
+    post(context, null, UPDATE_ID, notification)
   }
 
   private fun mail(context: Context): NotificationCompat.Builder {

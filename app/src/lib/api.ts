@@ -14,6 +14,9 @@ export interface Preferences {
   realtime: boolean
   remoteImages: boolean
   verboseLog: boolean
+  checkUpdates: boolean
+  /** 用户选择跳过的版本。 */
+  skippedVersion: string | null
 }
 
 export interface Status {
@@ -236,6 +239,19 @@ export type EngineEvent =
   | { kind: 'messagesChanged'; accountId: number; folderId: number }
   | { kind: 'newMail'; accountId: number; messages: Message[] }
 
+export interface UpdateInfo {
+  version: string
+  /** 能否在应用内安装，否则只能打开发布页。 */
+  installable: boolean
+  /** 重启后需要用户重新输入的东西：钥匙串授权，或全部登录信息。 */
+  notice: 'keychain' | 'session' | null
+}
+
+export interface UpdateProgress {
+  received: number
+  total: number | null
+}
+
 export interface SelfTestPage {
   url: string
   linkUrl: string
@@ -326,7 +342,15 @@ export const api = {
   openLogFolder: () => invoke<void>('open_log_folder'),
   takeOpenRequest: () => invoke<number | null>('take_open_request'),
 
+  /** 已是最新时返回 null，无法得知时抛出错误。 */
+  checkUpdate: () => invoke<UpdateInfo | null>('check_update'),
+  downloadUpdate: () => invoke<void>('download_update'),
+  /** 成功后应用会退出或重启。 */
+  installUpdate: () => invoke<void>('install_update'),
+  openReleasePage: () => invoke<void>('open_release_page'),
+
   // 以下仅用于 Android。
+  openInstallSettings: () => invoke<void>('open_install_settings'),
   requestNotifications: () => invoke<void>('request_notifications'),
   openBatterySettings: () => invoke<void>('open_battery_settings'),
   leave: () => invoke<void>('leave'),

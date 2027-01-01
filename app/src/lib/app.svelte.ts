@@ -15,11 +15,14 @@ import {
   type ReplyKind,
   type Scope,
   type Status,
+  type UpdateInfo,
+  type UpdateProgress,
 } from './api'
 import { parseMailto, sortFolders } from './format'
 import { applyLanguage, failure, t, type Failure } from './locale.svelte'
 
 const PAGE = 100
+const DAY = 24 * 60 * 60 * 1000
 
 export interface ComposeSeed {
   accountId: number
@@ -38,6 +41,7 @@ export type Dialog =
   | { kind: 'account'; id: number }
   | { kind: 'settings'; tab: 'general' | 'ai' | 'transfer' }
   | { kind: 'totp' }
+  | { kind: 'update' }
   | { kind: 'move'; ids: number[]; accountId: number; folderId: number }
 
 export interface Toast {
@@ -84,6 +88,14 @@ class App {
   /** 浏览器没能自动打开时，需要用户手动访问的授权地址。 */
   browserUrl = $state('')
 
+  /** 检查到的新版本，包括用户选择跳过的。 */
+  update: UpdateInfo | undefined = $state()
+  updateStage: 'idle' | 'downloading' | 'ready' | 'installing' = $state('idle')
+  updateProgress: UpdateProgress | undefined = $state()
+  checkingUpdate = $state(false)
+
+  #updateTimer: ReturnType<typeof setInterval> | undefined
+  #installTurn = 0
   #nextToast = 0
   #openTurn = 0
   #listTurn = 0
@@ -101,6 +113,7 @@ class App {
       await this.#listen()
       await this.refresh()
       await this.#openRequested()
+      this.#watchUpdates()
     } catch (error) {
       const { text, detail } = failure(error)
       this.startError = detail || text
@@ -114,6 +127,9 @@ class App {
       window.listen('refresh', () => void this.refresh()),
       window.listen('open-request', () => void this.act(() => this.#openRequested())),
       window.listen<string>('compose', ({ payload }) => this.composeTo(payload)),
+      window.listen<UpdateProgress>('update-progress', ({ payload }) => {
+        this.updateProgress = payload
+      }),
       window.listen<string>('browser-failed', ({ payload }) => this.#browserFailed(payload)),
     ])
     globalThis.addEventListener('online', () => void api.networkChanged())
@@ -519,6 +535,76 @@ class App {
         await api.requestNotifications()
       }
     })
+  }
+
+  // ---- 更新 ----
+
+  /** 需要提示用户的新版本。 */
+  get newVersion(): string | undefined {
+    const version = this.update?.version
+    return version === this.status?.preferences.skippedVersion ? undefined : version
+  }
+
+  /** 启动时检查一次。关闭窗口后应用可能长期留在后台，因此之后每天再检查。 */
+  #watchUpdates() {
+    clearInterval(this.#updateTimer)
+    const check = () => {
+      if (this.status?.preferences.checkUpdates) void this.checkUpdate(false)
+    }
+    this.#updateTimer = setInterval(check, DAY)
+    check()
+  }
+
+  /** `manual` 为用户主动检查：总是给出结果，包括已跳过的版本。自动检查失败只由核心记录日志。 */
+  async checkUpdate(manual: boolean) {
+    if (this.updateStage !== 'idle') {
+      if (manual) this.dialog = { kind: 'update' }
+      return
+    }
+    if (this.checkingUpdate) return
+    this.checkingUpdate = true
+    try {
+      this.update = (await api.checkUpdate()) ?? undefined
+      if (manual && this.update) this.dialog = { kind: 'update' }
+      else if (manual) this.notify(t('update.none'))
+    } catch (error) {
+      if (manual) this.fail(error)
+    } finally {
+      this.checkingUpdate = false
+    }
+  }
+
+  /** 下载并安装。用户中途关闭对话框后只下载，以免打断正在写的邮件。 */
+  async startUpdate() {
+    if (this.updateStage === 'idle') {
+      this.updateStage = 'downloading'
+      this.updateProgress = undefined
+      try {
+        await api.downloadUpdate()
+      } catch (error) {
+        this.updateStage = 'idle'
+        if (failure(error).code !== 'update_permission') return this.fail(error)
+        if (await this.ask(t('update.permission'), t('update.permission.open'), false)) {
+          await this.act(api.openInstallSettings)
+        }
+        return
+      }
+      this.updateStage = 'ready'
+      if (this.dialog?.kind !== 'update') return
+    }
+    if (this.updateStage === 'downloading') return
+    // 手机上可以重复点击：系统窗口被划掉后，原来的安装不会再有结果。
+    const turn = ++this.#installTurn
+    this.updateStage = 'installing'
+    await this.act(api.installUpdate)
+    // 成功时应用随即退出。
+    if (turn === this.#installTurn) this.updateStage = 'ready'
+  }
+
+  async skipUpdate() {
+    const version = this.update?.version
+    if (version) await this.savePreferences({ skippedVersion: version })
+    this.dialog = undefined
   }
 
   // ---- 提示 ----

@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
@@ -43,10 +44,12 @@ class MainActivity : TauriActivity() {
 
   override fun onStart() {
     super.onStart()
+    isVisible = true
     NativeCore.setVisible(true)
   }
 
   override fun onStop() {
+    isVisible = false
     NativeCore.setVisible(false)
     super.onStop()
   }
@@ -74,7 +77,23 @@ class MainActivity : TauriActivity() {
     }
   }
 
+  /** 允许本应用安装应用的设置页。Android 7 没有单独的设置，由安装界面引导。 */
+  fun openInstallSettings() {
+    if (Build.VERSION.SDK_INT < 26) return
+    try {
+      startActivity(
+          Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName")))
+    } catch (_: ActivityNotFoundException) {
+      startActivity(Intent(Settings.ACTION_SETTINGS))
+    }
+  }
+
   companion object {
+    /** 不可见时，系统会拦截从后台打开的界面。 */
+    @Volatile
+    var isVisible = false
+      private set
+
     private var current = WeakReference<MainActivity>(null)
 
     /** 在主线程对当前界面执行操作，没有界面时忽略。 */
