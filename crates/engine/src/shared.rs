@@ -7,7 +7,10 @@ use std::{
 
 use ma_auth::{Platform, Provider, Providers, TokenClient};
 use ma_net::Socks5Proxy;
-use ma_store::{Account, AuthKind, Db, Vault};
+use ma_store::{
+    Account, AccountSettings, AuthKind, CredentialField, Db, StoreError, Vault, VaultError,
+    credentials,
+};
 use rustls::ClientConfig;
 use tokio::sync::{broadcast, watch};
 
@@ -93,11 +96,40 @@ impl Shared {
         ma_net::http_client(&self.tls, proxy).map_err(EngineError::Http)
     }
 
+    /// 补上代理的密码。从数据库读出的设置不含密码，连接之前必须先调用。
+    pub async fn unseal_proxy(
+        &self,
+        account: i64,
+        settings: &mut AccountSettings,
+    ) -> Result<(), EngineError> {
+        let Some(proxy) = &mut settings.proxy else {
+            return Ok(());
+        };
+        if proxy.username.is_none() || proxy.password.is_some() {
+            return Ok(());
+        }
+        let vault = self.vault()?;
+        let stored = self
+            .db
+            .read(move |conn| {
+                credentials::get(conn, &vault, account, CredentialField::ProxyPassword)
+            })
+            .await;
+        let stored = match stored {
+            // 换了主密钥，原来的密码无法解密。
+            Err(StoreError::Vault(VaultError::Decrypt)) => None,
+            other => other?,
+        };
+        let credential = stored.ok_or(EngineError::ProxyPassword)?;
+        proxy.password = Some(credential.value);
+        Ok(())
+    }
+
     pub fn provider(&self, id: &str) -> Result<&Provider, EngineError> {
         self.providers.by_id(id).ok_or(EngineError::UnknownProvider)
     }
 
-    /// 账号的令牌管理者。使用密码登录的账号返回 `None`。
+    /// 账号的令牌管理者。使用密码登录的账号返回 `None`。`account` 须已补上代理密码。
     pub fn broker(&self, account: &Account) -> Result<Option<TokenBroker>, EngineError> {
         let AuthKind::Oauth { provider } = &account.settings.auth else {
             return Ok(None);
@@ -126,13 +158,19 @@ impl Shared {
         Ok(Some(broker))
     }
 
-    /// 等待进行中的刷新结束并落盘，之后弃用该管理者。
-    pub async fn retire_broker(&self, account: i64) -> Result<(), EngineError> {
+    /// 等待进行中的刷新结束并落盘。
+    pub async fn settle_broker(&self, account: i64) -> Result<(), EngineError> {
         let broker = lock(&self.brokers).get(&account).map(|(_, b)| b.clone());
         if let Some(broker) = broker {
             broker.settle().await?;
-            lock(&self.brokers).remove(&account);
         }
+        Ok(())
+    }
+
+    /// 等待进行中的刷新结束并落盘，之后弃用该管理者。
+    pub async fn retire_broker(&self, account: i64) -> Result<(), EngineError> {
+        self.settle_broker(account).await?;
+        lock(&self.brokers).remove(&account);
         Ok(())
     }
 }

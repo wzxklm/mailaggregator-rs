@@ -6,7 +6,7 @@
   import FailureText from './FailureText.svelte'
   import { failure, t, type Failure } from './locale.svelte'
   import Modal from './Modal.svelte'
-  import ProxyFields from './ProxyFields.svelte'
+  import ProxyFields, { proxyReady, tidyProxy } from './ProxyFields.svelte'
   import ServerFields, { emptySettings, isReady, tidy } from './ServerFields.svelte'
 
   let step: 'email' | 'login' = $state('email')
@@ -25,6 +25,7 @@
   let error: Failure | undefined = $state()
 
   const validEmail = $derived(/^\S+@[^\s@]+$/.test(email.trim()))
+  const canSearch = $derived(validEmail && proxyReady(proxy, false))
   const ready = $derived(
     isReady(settings, plainAccepted) && (!needsConfirmation || confirmed) && busy === undefined,
   )
@@ -41,12 +42,12 @@
 
   async function search(event: Event) {
     event.preventDefault()
-    if (!validEmail || busy) return
+    if (!canSearch || busy) return
     busy = 'search'
     error = undefined
     settings = { ...emptySettings(email.trim()), proxy }
     try {
-      const found = await api.discover(email.trim(), proxy)
+      const found = await api.discover(email.trim(), tidyProxy(proxy))
       oauth = found?.oauth ?? null
       allowsPassword = found?.password ?? true
       needsConfirmation = found?.needsConfirmation ?? false
@@ -122,8 +123,8 @@
       <ProxyFields bind:proxy />
       {#if error}<FailureText value={error} />{/if}
       <div class="row end">
-        <button type="button" disabled={!validEmail || busy !== undefined} onclick={skip}>{t('account.manual')}</button>
-        <button class="primary" disabled={!validEmail || busy !== undefined}>
+        <button type="button" disabled={!canSearch || busy !== undefined} onclick={skip}>{t('account.manual')}</button>
+        <button class="primary" disabled={!canSearch || busy !== undefined}>
           {busy ? t('account.searching') : t('common.continue')}
         </button>
       </div>

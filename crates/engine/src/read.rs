@@ -203,8 +203,9 @@ impl Engine {
         url: &Url,
     ) -> Result<(&'static str, Vec<u8>), EngineError> {
         check_url(url)?;
-        let proxy = self.account(account).await?.settings.proxy;
-        let client = image_client(self.shared().tls.clone(), proxy.as_ref())?;
+        let mut settings = self.account(account).await?.settings;
+        self.shared().unseal_proxy(account, &mut settings).await?;
+        let client = image_client(self.shared().tls.clone(), settings.proxy.as_ref())?;
         let fetch = async {
             let response = client.get(url.clone()).send().await.ok()?;
             if !response.status().is_success() {
@@ -243,8 +244,7 @@ fn image_client(
         .dns_resolver(PublicResolver);
     if let Some(proxy) = proxy {
         // 域名由代理解析，内网地址的限制只能检查直接写出的 IP。
-        let address = format!("socks5h://{}:{}", proxy.host, proxy.port);
-        builder = builder.proxy(reqwest::Proxy::all(address).map_err(EngineError::Http)?);
+        builder = builder.proxy(proxy.for_http().map_err(EngineError::Http)?);
     }
     builder.build().map_err(EngineError::Http)
 }

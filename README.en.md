@@ -8,7 +8,7 @@ A multi-account email client for Windows, Linux, macOS and Android, written in R
 
 - Unified inbox, with views by account and folder; mark read, star, move, delete, attachments
 - Finds server settings automatically; supports browser sign-in (Gmail, Outlook, Fastmail), app passwords and authorization codes (QQ, 163 and others)
-- Real-time delivery (IMAP IDLE) with new mail notifications, and an optional SOCKS5 proxy for each account
+- Real-time delivery (IMAP IDLE) with new mail notifications, and an optional SOCKS5 proxy for each account, with user name and password support
 - Compose, reply and forward; sent mail is saved to the Sent folder
 - Translate and summarize messages through any OpenAI-compatible service, using your own endpoint and key
 - Two-step verification codes (TOTP)

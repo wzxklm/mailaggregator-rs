@@ -3,6 +3,9 @@ import { calls, emit, open } from './backend'
 
 const rows = (page: Page) => page.locator('li[data-id]')
 const row = (page: Page, subject: string) => rows(page).filter({ hasText: subject })
+/** 账号的文件夹默认收起。 */
+const expand = (page: Page, account = 1) =>
+  page.getByRole('button', { name: `展开文件夹 me${account}@example.com` }).click()
 const reader = (page: Page) => page.getByRole('article')
 
 test.beforeEach(({ page }) => {
@@ -85,6 +88,7 @@ test('asks before deleting from the trash', async ({ page }) => {
   await row(page, 'Subject 1-0').getByText('Subject 1-0').click()
   await reader(page).getByRole('button', { name: '移动' }).click()
   await page.getByRole('dialog').getByRole('button', { name: '已删除' }).click()
+  await expand(page)
   await page.getByRole('navigation').getByRole('button', { name: '已删除' }).click()
   await row(page, 'Subject 1-0').getByRole('checkbox').check()
   await page.getByRole('button', { name: '删除', exact: true }).click()
@@ -291,6 +295,7 @@ test('shows one pane at a time on a phone', async ({ page }) => {
   await page.getByRole('button', { name: '返回' }).click()
   await expect(reader(page)).toBeHidden()
   await page.getByRole('button', { name: '文件夹' }).click()
+  await expand(page)
   await page.getByRole('button', { name: 'Work' }).click()
   await expect(page.getByText('没有邮件')).toBeVisible()
   const width = await page.evaluate(() => document.documentElement.scrollWidth)
@@ -321,6 +326,7 @@ test('back button leaves one layer at a time', async ({ page }) => {
   await expect(reader(page)).toBeHidden()
 
   await page.getByRole('button', { name: '文件夹' }).click()
+  await expand(page)
   await page.getByRole('button', { name: 'Work' }).click()
   await expect(page.getByText('没有邮件')).toBeVisible()
   await back()
@@ -541,4 +547,71 @@ test('a downloaded update stays reachable and gives way to a newer one', async (
   await check()
   await expect(page.getByRole('dialog')).toContainText('可以更新到 9.1.0')
   await expect(page.getByRole('button', { name: '更新', exact: true })).toBeEnabled()
+})
+
+test('keeps every account in view until its folders are opened', async ({ page }) => {
+  await open(page, { accounts: 8 })
+  const nav = page.getByRole('navigation')
+  await expect(nav.getByRole('button', { name: 'Work' })).toHaveCount(0)
+  await expect(nav.getByText('me8@example.com')).toBeInViewport()
+  // 收起时在账号上显示未读数，展开后由收件箱显示。
+  const second = nav.locator('section').nth(1)
+  await expect(second.locator('.count')).toHaveText('3')
+  await expand(page, 2)
+  await expect(second.getByRole('button', { name: /^收件箱/ })).toContainText('3')
+  await expect(second.locator('.account .count')).toHaveCount(0)
+  await expect(nav.getByRole('button', { name: 'Work' })).toHaveCount(1)
+  await second.getByRole('button', { name: /^收起文件夹/ }).click()
+  await expect(nav.getByRole('button', { name: 'Work' })).toHaveCount(0)
+})
+
+test('signs in to the proxy when adding an account', async ({ page }) => {
+  const server = { host: 'mail.corp.example', port: 993, security: 'tls' }
+  await open(page, {
+    accounts: 0,
+    discovery: { imap: server, smtp: server, user: 'me', needsConfirmation: false, oauth: null, password: true },
+  })
+  await page.getByRole('navigation').getByRole('button', { name: '添加账号' }).click()
+  await page.getByLabel('邮箱地址').fill('me@corp.example')
+  await page.getByLabel('使用 SOCKS5 代理').check()
+  const next = page.getByRole('button', { name: '继续' })
+  await expect(next).toBeEnabled()
+  // 只填一半时不能继续。
+  await page.getByLabel('代理用户名').fill(' user ')
+  await expect(next).toBeDisabled()
+  await page.getByLabel('代理密码').fill('p@ss ')
+  await next.click()
+  const proxy = { host: '127.0.0.1', port: 1080, username: 'user', password: 'p@ss ' }
+  await expect.poll(() => calls(page, 'discover')).toHaveLength(1)
+  expect((await calls(page, 'discover'))[0].proxy).toEqual(proxy)
+  await page.getByLabel('密码或授权码').fill('secret')
+  await page.getByRole('button', { name: '登录', exact: true }).click()
+  await expect.poll(() => calls(page, 'add_with_password')).toHaveLength(1)
+  expect((await calls(page, 'add_with_password'))[0].settings.proxy).toEqual(proxy)
+})
+
+test('keeps, replaces and removes a saved proxy login', async ({ page }) => {
+  const edit = async () => {
+    await open(page, { proxy: { host: 'proxy.example', port: 1080, username: 'user' } })
+    await page.getByRole('button', { name: '账号设置 me1@example.com' }).click()
+    await page.getByText('服务器设置').click()
+  }
+  const saved = async () => {
+    await page.getByRole('button', { name: '保存' }).click()
+    await expect.poll(() => calls(page, 'update_account')).toHaveLength(1)
+    return (await calls(page, 'update_account'))[0].settings.proxy
+  }
+  const password = page.getByLabel('代理密码')
+  await edit()
+  await expect(password).toHaveValue('')
+  await expect(password).toHaveAttribute('placeholder', '已保存，可留空')
+  expect(await saved()).toEqual({ host: 'proxy.example', port: 1080, username: 'user' })
+
+  await edit()
+  await password.fill('new')
+  expect(await saved()).toEqual({ host: 'proxy.example', port: 1080, username: 'user', password: 'new' })
+
+  await edit()
+  await page.getByLabel('代理用户名').fill('')
+  expect(await saved()).toEqual({ host: 'proxy.example', port: 1080, username: null })
 })

@@ -1,5 +1,6 @@
 <script lang="ts" module>
   import type { AccountSettings, Endpoint } from './api'
+  import { proxyReady, tidyProxy } from './ProxyFields.svelte'
 
   export function emptySettings(user = ''): AccountSettings {
     return {
@@ -19,14 +20,18 @@
   const isPlain = (settings: AccountSettings) =>
     settings.imap.security === 'plain' || settings.smtp.security === 'plain'
 
-  /** 设置填写完整，并且不加密的连接已得到用户确认。 */
-  export function isReady(settings: AccountSettings, plainAccepted: boolean): boolean {
+  /** 设置填写完整，并且不加密的连接已得到用户确认。`proxySaved` 表示已保存过代理密码。 */
+  export function isReady(
+    settings: AccountSettings,
+    plainAccepted: boolean,
+    proxySaved = false,
+  ): boolean {
     const complete = (e: { host: string; port: number }) => e.host.trim() !== '' && validPort(e.port)
     return (
       settings.user.trim() !== '' &&
       complete(settings.imap) &&
       complete(settings.smtp) &&
-      (settings.proxy === null || complete(settings.proxy)) &&
+      proxyReady(settings.proxy, proxySaved) &&
       (!isPlain(settings) || plainAccepted)
     )
   }
@@ -40,7 +45,7 @@
       user: settings.user.trim(),
       imap: trim(settings.imap),
       smtp: trim(settings.smtp),
-      proxy: settings.proxy && trim(settings.proxy),
+      proxy: tidyProxy(settings.proxy),
     }
   }
 
@@ -57,8 +62,10 @@
   interface Props {
     settings: AccountSettings
     plainAccepted: boolean
+    /** 已经保存过代理密码。 */
+    proxySaved?: boolean
   }
-  let { settings = $bindable(), plainAccepted = $bindable() }: Props = $props()
+  let { settings = $bindable(), plainAccepted = $bindable(), proxySaved = false }: Props = $props()
 
   /** 端口仍是默认值时随加密方式变化，用户改过的不动。 */
   function changeSecurity(kind: 'imap' | 'smtp', security: Endpoint['security']) {
@@ -105,7 +112,7 @@
   </label>
 {/if}
 
-<ProxyFields bind:proxy={settings.proxy} />
+<ProxyFields bind:proxy={settings.proxy} saved={proxySaved} />
 
 <style>
   h3 {

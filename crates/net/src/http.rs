@@ -13,9 +13,8 @@ pub fn http_client(
     proxy: Option<&Socks5Proxy>,
 ) -> Result<reqwest::Client, reqwest::Error> {
     let mut builder = builder(tls);
-    if let Some(Socks5Proxy { host, port }) = proxy {
-        // socks5h：域名交给代理解析。
-        builder = builder.proxy(reqwest::Proxy::all(format!("socks5h://{host}:{port}"))?);
+    if let Some(proxy) = proxy {
+        builder = builder.proxy(proxy.for_http()?);
     }
     builder.build()
 }

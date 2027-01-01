@@ -23,38 +23,53 @@ impl Connector {
         Self { shared, account }
     }
 
+    /// 带有代理密码的账号。每次连接时读取，解锁或重新填写后立即生效。
+    async fn account(&self) -> Result<Account, EngineError> {
+        let mut account = self.account.clone();
+        self.shared
+            .unseal_proxy(account.id, &mut account.settings)
+            .await?;
+        Ok(account)
+    }
+
     pub async fn imap(&self) -> Result<ImapSession, EngineError> {
-        let credentials = self.credentials(None).await?;
-        match open_imap(&self.shared, &self.account.settings, credentials.clone()).await {
+        let account = self.account().await?;
+        let credentials = self.credentials(&account, None).await?;
+        match open_imap(&self.shared, &account.settings, credentials.clone()).await {
             // 令牌可能在有效期内被服务商作废，强制刷新一次再判断。
             Err(ImapError::AuthRejected(_)) if matches!(credentials, Credentials::Token(_)) => {
-                let credentials = self.credentials(Some(credentials)).await?;
-                Ok(open_imap(&self.shared, &self.account.settings, credentials).await?)
+                let credentials = self.credentials(&account, Some(credentials)).await?;
+                Ok(open_imap(&self.shared, &account.settings, credentials).await?)
             }
             other => Ok(other?),
         }
     }
 
     pub async fn smtp(&self) -> Result<SmtpSession, EngineError> {
-        let credentials = self.credentials(None).await?;
-        match open_smtp(&self.shared, &self.account.settings, credentials.clone()).await {
+        let account = self.account().await?;
+        let credentials = self.credentials(&account, None).await?;
+        match open_smtp(&self.shared, &account.settings, credentials.clone()).await {
             Err(SmtpError::AuthRejected(_)) if matches!(credentials, Credentials::Token(_)) => {
-                let credentials = self.credentials(Some(credentials)).await?;
-                Ok(open_smtp(&self.shared, &self.account.settings, credentials).await?)
+                let credentials = self.credentials(&account, Some(credentials)).await?;
+                Ok(open_smtp(&self.shared, &account.settings, credentials).await?)
             }
             other => Ok(other?),
         }
     }
 
-    async fn credentials(&self, rejected: Option<Credentials>) -> Result<Credentials, EngineError> {
-        if let Some(broker) = self.shared.broker(&self.account)? {
+    async fn credentials(
+        &self,
+        account: &Account,
+        rejected: Option<Credentials>,
+    ) -> Result<Credentials, EngineError> {
+        if let Some(broker) = self.shared.broker(account)? {
             let rejected = match &rejected {
                 Some(Credentials::Token(token)) => Some(token.as_str()),
                 _ => None,
             };
             return Ok(Credentials::Token(broker.access_token(rejected).await?));
         }
-        let (vault, id) = (self.shared.vault()?, self.account.id);
+        let (vault, id) = (self.shared.vault()?, account.id);
         let stored = self
             .shared
             .db

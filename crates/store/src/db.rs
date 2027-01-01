@@ -11,7 +11,10 @@ use tokio::sync::{Semaphore, mpsc, oneshot};
 
 use crate::vault::VaultError;
 
-const MIGRATIONS: &[&str] = &[include_str!("../migrations/001_init.sql")];
+const MIGRATIONS: &[&str] = &[
+    include_str!("../migrations/001_init.sql"),
+    include_str!("../migrations/002_proxy_user.sql"),
+];
 const READERS: usize = 3;
 const WRITE_QUEUE: usize = 64;
 
@@ -243,6 +246,34 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(count, 0);
+    }
+
+    /// 0.2.0 创建的数据库升级后，账号和代理设置保持不变。
+    #[tokio::test]
+    async fn upgrades_a_database_from_the_first_version() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("t.db");
+        let mut conn = Connection::open(&path).unwrap();
+        conn.execute_batch(MIGRATIONS[0]).unwrap();
+        conn.pragma_update(None, "user_version", 1).unwrap();
+        let txn = conn.transaction().unwrap();
+        let id = insert_account(&txn, "a@example.com").unwrap();
+        txn.execute(
+            "UPDATE accounts SET proxy_host = 'p.example', proxy_port = 1080",
+            [],
+        )
+        .unwrap();
+        txn.commit().unwrap();
+        drop(conn);
+
+        let db = Db::open(&path).unwrap();
+        let account = db
+            .read(move |conn| crate::accounts::get(conn, id))
+            .await
+            .unwrap();
+        let proxy = account.settings.proxy.unwrap();
+        assert_eq!((proxy.host.as_str(), proxy.port), ("p.example", 1080));
+        assert_eq!(proxy.username, None);
     }
 
     #[test]

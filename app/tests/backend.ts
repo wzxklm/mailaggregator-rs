@@ -14,6 +14,8 @@ export interface Options {
   /** 检查到的新版本，省略时表示已是最新。 */
   update?: { version?: string; installable?: boolean; notice?: string | null }
   checkUpdates?: boolean
+  /** 全部账号使用的代理。 */
+  proxy?: { host: string; port: number; username: string | null }
   skippedVersion?: string
 }
 
@@ -56,7 +58,7 @@ function install(options: Options) {
     imap: endpoint('imap.example.com', 993),
     smtp: endpoint('smtp.example.com', 465),
     auth: { kind: 'password' },
-    proxy: null,
+    proxy: options.proxy ?? null,
     enabled: true,
     useIdle: true,
   })

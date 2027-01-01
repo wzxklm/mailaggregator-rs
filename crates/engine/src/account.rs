@@ -1,15 +1,16 @@
 //! 账号的添加、修改、删除和重新登录。
 
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 
 use ma_auth::{AuthorizationFlow, Platform, Provider, TokenClient, TokenSet};
 use ma_mail::imap::{Credentials, ImapError};
 use ma_net::{
-    Socks5Proxy,
+    DialError, Dialer, Endpoint, Security, Socks5Proxy,
     discover::{Discovered, NetworkIo, discover, split_address},
 };
 use ma_store::{
-    Account, AccountSettings, AuthKind, CredentialField, accounts, credentials, folders,
+    Account, AccountSettings, AuthKind, CredentialField, StoreError, Vault, accounts, credentials,
+    folders, rusqlite::Connection,
 };
 use serde::Serialize;
 use url::Url;
@@ -47,6 +48,10 @@ impl Engine {
     ) -> Result<Option<Discovery>, EngineError> {
         let io = NetworkIo::new(self.shared().http(proxy)?, proxy.is_some());
         let Some(servers) = discover(&io, email).await else {
+            // 查找过程会忽略各个来源的错误。代理拒绝登录时必须说明，否则用户会以为邮箱不受支持。
+            if let Some(proxy) = proxy {
+                self.check_proxy_login(proxy, email).await?;
+            }
             return Ok(None);
         };
         let provider = self.provider_for(&servers.imap.host);
@@ -58,6 +63,24 @@ impl Engine {
             password: provider.is_none_or(|p| p.app_password),
             servers,
         }))
+    }
+
+    /// 代理先检查登录，再连接目标，因此目标能否连通并不重要。
+    async fn check_proxy_login(&self, proxy: &Socks5Proxy, email: &str) -> Result<(), EngineError> {
+        let Some((_, domain)) = split_address(email) else {
+            return Ok(());
+        };
+        let target = Endpoint {
+            host: domain,
+            port: 443,
+            security: Security::Plain,
+        };
+        let dialer = Dialer::new(self.shared().tls.clone(), Some(proxy.clone()))
+            .with_connect_timeout(Duration::from_secs(10));
+        match dialer.connect(&target).await {
+            Err(err @ DialError::ProxyAuth(_)) => Err(ImapError::Dial(err).into()),
+            _ => Ok(()),
+        }
     }
 
     /// 该服务器可用的网页登录方式。
@@ -89,6 +112,7 @@ impl Engine {
             auth: AuthKind::Password,
             ..settings
         };
+        check_proxy(&settings)?;
         self.verify(&settings, Credentials::Password(password.clone()))
             .await?;
         let id = self
@@ -97,6 +121,7 @@ impl Engine {
             .write(move |txn| {
                 let id = accounts::insert(txn, &email, &settings)?;
                 credentials::put(txn, &vault, id, CredentialField::Password, &password, None)?;
+                put_proxy_password(txn, Some(&vault), id, &settings)?;
                 Ok(id)
             })
             .await?;
@@ -113,6 +138,7 @@ impl Engine {
         let email = normalize(email)?;
         let vault = self.shared().vault()?;
         self.ensure_new(&email).await?;
+        check_proxy(&settings)?;
         let tokens = self.authorize(&email, &settings, open).await?;
         let id = self
             .shared()
@@ -120,6 +146,7 @@ impl Engine {
             .write(move |txn| {
                 let id = accounts::insert(txn, &email, &settings)?;
                 put_tokens(txn, &vault, id, &tokens)?;
+                put_proxy_password(txn, Some(&vault), id, &settings)?;
                 Ok(id)
             })
             .await?;
@@ -132,8 +159,11 @@ impl Engine {
         id: i64,
         open: impl FnOnce(&Url) + Send,
     ) -> Result<(), EngineError> {
-        let account = self.account(id).await?;
+        let mut account = self.account(id).await?;
         let vault = self.shared().vault()?;
+        self.shared()
+            .unseal_proxy(id, &mut account.settings)
+            .await?;
         let tokens = self
             .authorize(&account.email, &account.settings, open)
             .await?;
@@ -147,8 +177,11 @@ impl Engine {
         id: i64,
         password: Zeroizing<String>,
     ) -> Result<(), EngineError> {
-        let account = self.account(id).await?;
+        let mut account = self.account(id).await?;
         let vault = self.shared().vault()?;
+        self.shared()
+            .unseal_proxy(id, &mut account.settings)
+            .await?;
         self.verify(&account.settings, Credentials::Password(password.clone()))
             .await?;
         self.replace_credentials(id, move |conn| {
@@ -162,6 +195,7 @@ impl Engine {
         self.inner.authorization.send_modify(|id| *id += 1);
     }
 
+    /// 保存设置。代理密码为空时保留原来的密码。
     pub async fn update_account(
         &self,
         id: i64,
@@ -174,6 +208,12 @@ impl Engine {
             ..settings
         };
         self.check_provider(&settings)?;
+        // 只有新密码需要加密，其余修改不要求解锁。
+        let new_password = settings
+            .proxy
+            .as_ref()
+            .is_some_and(|p| p.password.is_some());
+        let vault = new_password.then(|| self.shared().vault()).transpose()?;
         let moved = settings.user != current.user
             || !settings.imap.host.eq_ignore_ascii_case(&current.imap.host);
         self.stop_account(id).await?;
@@ -182,6 +222,7 @@ impl Engine {
             .db
             .write(move |txn| {
                 accounts::update(txn, id, &settings)?;
+                put_proxy_password(txn, vault.as_ref(), id, &settings)?;
                 if moved {
                     // 换了邮箱，原来的邮件编号不再有意义。
                     folders::clear(txn, id)?;
@@ -318,6 +359,35 @@ impl Engine {
         let session = open_imap(&shared, settings, credentials).await?;
         let _ = session.logout().await;
         Ok(())
+    }
+}
+
+/// 新账号没有保存过代理密码，需要登录的代理必须同时提供。
+fn check_proxy(settings: &AccountSettings) -> Result<(), EngineError> {
+    match &settings.proxy {
+        Some(proxy) if proxy.username.is_some() && proxy.password.is_none() => {
+            Err(EngineError::ProxyPassword)
+        }
+        _ => Ok(()),
+    }
+}
+
+/// 保存新的代理密码。代理不再需要登录时删除旧密码，没有提供新密码时不变。
+fn put_proxy_password(
+    conn: &Connection,
+    vault: Option<&Vault>,
+    id: i64,
+    settings: &AccountSettings,
+) -> Result<(), StoreError> {
+    let field = CredentialField::ProxyPassword;
+    match &settings.proxy {
+        Some(proxy) if proxy.username.is_some() => match (&proxy.password, vault) {
+            (Some(password), Some(vault)) => {
+                credentials::put(conn, vault, id, field, password, None)
+            }
+            _ => Ok(()),
+        },
+        _ => credentials::delete(conn, id, field),
     }
 }
 

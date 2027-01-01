@@ -12,6 +12,7 @@
 
   const { id, email, ...current } = untrack(() => $state.snapshot(account)) as Account
   let settings: AccountSettings = $state(current)
+  const proxySaved = !!current.proxy?.username
   // 已经在用的明文连接，之前确认过。
   let plainAccepted = $state(true)
   let password = $state('')
@@ -104,7 +105,7 @@
         <details>
           <summary>{t('account.servers')}</summary>
           <div class="stack servers">
-            <ServerFields bind:settings bind:plainAccepted />
+            <ServerFields bind:settings bind:plainAccepted {proxySaved} />
             <button type="button" disabled={busy !== undefined} onclick={() => run('smtp', () => api.checkSmtp(id), t('account.smtpOk'))}>
               {t('account.testSmtp')}
             </button>
@@ -116,7 +117,7 @@
   {#snippet footer()}
     <button type="button" class="danger" disabled={busy !== undefined} onclick={remove}>{t('account.delete')}</button>
     <span class="grow"></span>
-    <button type="submit" form="account" class="primary" disabled={busy !== undefined || !isReady(settings, plainAccepted)}>
+    <button type="submit" form="account" class="primary" disabled={busy !== undefined || !isReady(settings, plainAccepted, proxySaved)}>
       {t('common.save')}
     </button>
   {/snippet}

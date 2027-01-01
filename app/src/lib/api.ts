@@ -38,6 +38,10 @@ export interface Endpoint {
 export interface Proxy {
   host: string
   port: number
+  /** 为空表示代理不需要登录。 */
+  username: string | null
+  /** 只用于提交。读取账号时没有此项，提交时省略表示保留已保存的密码。 */
+  password?: string
 }
 
 export type Auth = { kind: 'password' } | { kind: 'oauth'; provider: string }

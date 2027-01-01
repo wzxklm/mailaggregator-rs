@@ -39,7 +39,7 @@ pub struct Account {
 
 const COLUMNS: &str = "id, email, display_name, user, imap_host, imap_port, imap_security, \
      smtp_host, smtp_port, smtp_security, auth_kind, oauth_provider, proxy_host, proxy_port, \
-     enabled, use_idle";
+     proxy_user, enabled, use_idle";
 
 pub fn insert(
     conn: &Connection,
@@ -74,7 +74,7 @@ pub fn update(conn: &Connection, id: i64, s: &AccountSettings) -> Result<(), Sto
          imap_host = ?4, imap_port = ?5, imap_security = ?6,
          smtp_host = ?7, smtp_port = ?8, smtp_security = ?9,
          auth_kind = ?10, oauth_provider = ?11, proxy_host = ?12, proxy_port = ?13,
-         enabled = ?14, use_idle = ?15 WHERE id = ?1",
+         enabled = ?14, use_idle = ?15, proxy_user = ?16 WHERE id = ?1",
         params![
             id,
             s.display_name,
@@ -91,6 +91,7 @@ pub fn update(conn: &Connection, id: i64, s: &AccountSettings) -> Result<(), Sto
             s.proxy.as_ref().map(|p| p.port),
             s.enabled,
             s.use_idle,
+            s.proxy.as_ref().and_then(|p| p.username.as_ref()),
         ],
     )?;
     found(changed)
@@ -148,6 +149,7 @@ fn from_row(row: &Row<'_>) -> rusqlite::Result<Account> {
     };
     let host: Option<String> = row.get("proxy_host")?;
     let port: Option<u16> = row.get("proxy_port")?;
+    let username: Option<String> = row.get("proxy_user")?;
     Ok(Account {
         id: row.get("id")?,
         email: row.get("email")?,
@@ -157,9 +159,13 @@ fn from_row(row: &Row<'_>) -> rusqlite::Result<Account> {
             imap: endpoint("imap_host", "imap_port", "imap_security")?,
             smtp: endpoint("smtp_host", "smtp_port", "smtp_security")?,
             auth,
-            proxy: host
-                .zip(port)
-                .map(|(host, port)| Socks5Proxy { host, port }),
+            // 密码不在这张表中，连接时再从凭据中取。
+            proxy: host.zip(port).map(|(host, port)| Socks5Proxy {
+                host,
+                port,
+                username,
+                password: None,
+            }),
             enabled: row.get("enabled")?,
             use_idle: row.get("use_idle")?,
         },
@@ -208,6 +214,8 @@ pub(crate) mod tests {
             proxy: Some(Socks5Proxy {
                 host: "127.0.0.1".into(),
                 port: 1080,
+                username: Some("proxy-user".into()),
+                password: None,
             }),
             enabled: true,
             use_idle: false,

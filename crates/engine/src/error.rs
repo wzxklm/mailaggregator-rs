@@ -2,6 +2,7 @@ use std::{error::Error, sync::Arc};
 
 use ma_auth::{FlowError, ProvidersError, TokenError};
 use ma_mail::{compose::AddressError, imap::ImapError, smtp::SmtpError};
+use ma_net::DialError;
 use ma_store::{StoreError, VaultError};
 use serde::{Serialize, Serializer, ser::SerializeStruct};
 use thiserror::Error;
@@ -40,6 +41,8 @@ pub enum EngineError {
     Cancelled,
     #[error("没有保存该账号的登录信息，需要重新登录")]
     NoCredentials,
+    #[error("没有保存代理的密码")]
+    ProxyPassword,
     #[error("该服务器不支持所选的网页登录方式")]
     UnknownProvider,
     #[error(transparent)]
@@ -105,6 +108,8 @@ impl EngineError {
             Self::Vault(_) | Self::Locked => "vault",
             Self::Interrupted => "interrupted",
             Self::Tls(_) | Self::Http(_) => "network",
+            Self::Imap(ImapError::Dial(DialError::ProxyAuth(_)))
+            | Self::Smtp(SmtpError::Dial(DialError::ProxyAuth(_))) => "proxy_auth",
             Self::Imap(err) => match err {
                 ImapError::Dial(_) | ImapError::Disconnected(_) | ImapError::Timeout => "network",
                 ImapError::AuthRejected(_) => "login_rejected",
@@ -140,6 +145,7 @@ impl EngineError {
             Self::Flow(_) => "oauth",
             Self::Cancelled => "cancelled",
             Self::NoCredentials => "login_expired",
+            Self::ProxyPassword => "proxy_password",
             Self::Address(_) => "invalid_address",
             Self::NoRecipients => "no_recipients",
             Self::Stale => "stale",
@@ -170,7 +176,7 @@ impl EngineError {
     /// 只有用户重新登录才能恢复。
     pub fn requires_login(&self) -> bool {
         match self {
-            Self::NoCredentials => true,
+            Self::NoCredentials | Self::ProxyPassword => true,
             // 换了密钥库后，原先保存的凭据无法解密。
             Self::Store(StoreError::Vault(VaultError::Decrypt)) => true,
             Self::Broker(BrokerError::Store(StoreError::Vault(VaultError::Decrypt))) => true,

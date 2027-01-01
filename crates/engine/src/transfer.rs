@@ -84,6 +84,8 @@ struct ExportedAccount {
     access_expires_at: Option<i64>,
     /// 签发令牌的客户端。换了客户端后，令牌在新设备上无法刷新。
     client_id: Option<String>,
+    /// `settings` 中不含代理密码。
+    proxy_password: Option<Zeroizing<String>>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -109,9 +111,7 @@ impl Engine {
             let mut clients = Vec::new();
             for account in self.accounts().await? {
                 // 进行中的刷新可能刚换了令牌，先等它写入，否则会导出已经作废的旧值。
-                if let Some(broker) = self.shared().broker(&account)? {
-                    broker.settle().await?;
-                }
+                self.shared().settle_broker(account.id).await?;
                 if let AuthKind::Oauth { provider } = &account.settings.auth
                     && let Some(client) = self.client_id(provider)
                 {
@@ -272,7 +272,7 @@ fn export_accounts(
     vault: &Vault,
     clients: &[(i64, String)],
 ) -> Result<Vec<ExportedAccount>, StoreError> {
-    use CredentialField::{AccessToken, Password, RefreshToken};
+    use CredentialField::{AccessToken, Password, ProxyPassword, RefreshToken};
     accounts::list(conn)?
         .into_iter()
         .map(|account| {
@@ -290,6 +290,7 @@ fn export_accounts(
                 access_expires_at: access.as_ref().and_then(|c| c.expires_at),
                 access_token: access.map(|c| c.value),
                 client_id,
+                proxy_password: credentials::get(conn, vault, id, ProxyPassword)?.map(|c| c.value),
             })
         })
         .collect()
@@ -300,11 +301,12 @@ fn import_account(
     vault: &Vault,
     account: &ExportedAccount,
 ) -> Result<i64, StoreError> {
-    use CredentialField::{AccessToken, Password, RefreshToken};
+    use CredentialField::{AccessToken, Password, ProxyPassword, RefreshToken};
     let id = accounts::insert(conn, &account.email, &account.settings)?;
     let fields = [
         (Password, &account.password, None),
         (RefreshToken, &account.refresh_token, None),
+        (ProxyPassword, &account.proxy_password, None),
         (
             AccessToken,
             &account.access_token,
@@ -350,7 +352,7 @@ mod tests {
     use std::sync::Arc;
 
     use ma_auth::Providers;
-    use ma_net::{Endpoint, Security};
+    use ma_net::{Endpoint, Security, Socks5Proxy};
     use ma_store::{KeyStore, MemoryKeyStore};
 
     use super::*;
@@ -544,6 +546,103 @@ mod tests {
         assert_eq!(again.accounts_existing, ["a@qq.com", "b@outlook.com"]);
         assert_eq!((again.totp_added, again.totp_existing), (0, 1));
         assert_eq!(to.totp_codes().await.unwrap().len(), 1);
+    }
+
+    fn proxy(username: Option<&str>, password: Option<&str>) -> Option<Socks5Proxy> {
+        Some(Socks5Proxy {
+            host: "proxy.example".into(),
+            port: 1080,
+            username: username.map(Into::into),
+            password: password.map(|p| p.to_owned().into()),
+        })
+    }
+
+    #[tokio::test]
+    async fn proxy_password_is_kept_replaced_and_removed() {
+        use CredentialField::ProxyPassword;
+        let dir = tempfile::tempdir().unwrap();
+        let engine = engine(&dir, Providers::built_in().unwrap()).await;
+        let email = "a@qq.com";
+        add(
+            &engine,
+            email,
+            settings("imap.qq.com", AuthKind::Password),
+            &[],
+        )
+        .await;
+        let id = engine.accounts().await.unwrap()[0].id;
+        let save = async |proxy| {
+            let settings = AccountSettings {
+                proxy,
+                ..settings("imap.qq.com", AuthKind::Password)
+            };
+            engine.update_account(id, settings).await.unwrap();
+            secret(&engine, email, ProxyPassword).await.map(|s| s.0)
+        };
+        let resolved = async || {
+            let mut settings = engine.accounts().await.unwrap().remove(0).settings;
+            let result = engine.shared().unseal_proxy(id, &mut settings).await;
+            result.map(|()| {
+                settings
+                    .proxy
+                    .and_then(|p| p.password.map(|p| p.to_string()))
+            })
+        };
+
+        let first = save(proxy(Some("u"), Some("proxy-secret"))).await;
+        assert_eq!(first.as_deref(), Some("proxy-secret"));
+        assert_eq!(resolved().await.unwrap().as_deref(), Some("proxy-secret"));
+        // 界面得到的账号不含密码，原样提交时不能丢失已保存的密码。
+        let shown = serde_json::to_string(&engine.accounts().await.unwrap()).unwrap();
+        assert!(shown.contains("\"username\":\"u\"") && !shown.contains("secret"));
+        let kept = save(proxy(Some("u"), None)).await;
+        assert_eq!(kept.as_deref(), Some("proxy-secret"));
+        engine.set_enabled(id, false).await.unwrap();
+        assert!(secret(&engine, email, ProxyPassword).await.is_some());
+
+        let replaced = save(proxy(Some("u"), Some("other"))).await;
+        assert_eq!(replaced.as_deref(), Some("other"));
+        assert_eq!(save(proxy(None, None)).await, None);
+        assert_eq!(resolved().await.unwrap(), None);
+
+        // 有用户名却没有密码，须由用户重新填写，不能当作不需要登录。
+        save(proxy(Some("u"), None)).await;
+        let err = resolved().await.unwrap_err();
+        assert_eq!((err.code(), err.requires_login()), ("proxy_password", true));
+        save(proxy(Some("u"), Some("again"))).await;
+        assert_eq!(save(None).await, None);
+    }
+
+    #[tokio::test]
+    async fn proxy_login_moves_with_the_account() {
+        let dir = tempfile::tempdir().unwrap();
+        let from = engine(&dir, Providers::built_in().unwrap()).await;
+        let with_proxy = AccountSettings {
+            proxy: proxy(Some("proxy-user"), None),
+            ..settings("imap.qq.com", AuthKind::Password)
+        };
+        add(
+            &from,
+            "a@qq.com",
+            with_proxy.clone(),
+            &[(CredentialField::ProxyPassword, "proxy-secret")],
+        )
+        .await;
+        let file = from
+            .export_data(PASSWORD.to_owned().into(), all())
+            .await
+            .unwrap();
+        let text = String::from_utf8(file.clone()).unwrap();
+        assert!(!text.contains("proxy-secret") && !text.contains("proxy-user"));
+
+        let dir = tempfile::tempdir().unwrap();
+        let to = engine(&dir, Providers::built_in().unwrap()).await;
+        to.import_data(&file, PASSWORD.to_owned().into())
+            .await
+            .unwrap();
+        assert_eq!(to.accounts().await.unwrap()[0].settings, with_proxy);
+        let moved = secret(&to, "a@qq.com", CredentialField::ProxyPassword).await;
+        assert_eq!(moved.unwrap().0, "proxy-secret");
     }
 
     #[tokio::test]

@@ -9,6 +9,8 @@ pub enum CredentialField {
     Password,
     AccessToken,
     RefreshToken,
+    /// 账号所用 SOCKS5 代理的密码。
+    ProxyPassword,
 }
 
 impl CredentialField {
@@ -17,6 +19,7 @@ impl CredentialField {
             Self::Password => "password",
             Self::AccessToken => "access_token",
             Self::RefreshToken => "refresh_token",
+            Self::ProxyPassword => "proxy_password",
         }
     }
 
