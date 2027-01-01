@@ -32,7 +32,12 @@
     flagged: Star,
   }
 
-  const collapsed = new SvelteSet<number>()
+  /** 默认全部收起，否则账号多时要滚动很久才能看到后面的账号。 */
+  const expanded = new SvelteSet<number>()
+
+  /** 收起时看不到文件夹，改在账号上显示收件箱的未读数。 */
+  const unread = (account: number) =>
+    app.folders[account]?.find((folder) => folder.role === 'inbox')?.unread ?? 0
 
   function isCurrent(kind: Scope['kind'], id?: number): boolean {
     const { scope } = app
@@ -46,7 +51,7 @@
   }
 
   function toggle(id: number) {
-    if (!collapsed.delete(id)) collapsed.add(id)
+    if (!expanded.delete(id)) expanded.add(id)
   }
 
   const show = (scope: Scope) => app.act(() => app.show(scope))
@@ -73,14 +78,14 @@
 
     {#each app.accounts as account (account.id)}
       {@const state = app.states[account.id]}
-      {@const open = !collapsed.has(account.id)}
+      {@const open = expanded.has(account.id)}
       <section>
         <div class="account">
           <button
             type="button"
             class="icon"
             aria-expanded={open}
-            aria-label={open ? t('nav.collapse') : t('nav.expand')}
+            aria-label="{open ? t('nav.collapse') : t('nav.expand')} {account.email}"
             onclick={() => toggle(account.id)}
           >
             {#if open}<ChevronDown size={16} />{:else}<ChevronRight size={16} />{/if}
@@ -94,6 +99,7 @@
           >
             <span class="dot {state?.kind ?? 'idle'}"></span>
             <span class="grow ellipsis">{account.email}</span>
+            {#if !open && unread(account.id)}<span class="count">{unread(account.id)}</span>{/if}
           </button>
           <button
             type="button"
