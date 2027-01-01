@@ -185,3 +185,56 @@ broadcast --es step realtime --ez on false
 service_stopped() { ! service_running; }
 wait_until "实时接收服务已停止" 30 service_stopped
 if adb logcat -d -s AndroidRuntime:E | grep -q FATAL; then fail "应用曾经崩溃"; fi
+
+# 10. 应用内更新：用户拒绝后应用照常运行，确认后由系统替换，数据保留。
+# 点击文字完全符合的按钮。
+tap_button() {
+  local point
+  for _ in $(seq 1 30); do
+    adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1 || { sleep 1; continue; }
+    point=$(adb shell cat /sdcard/ui.xml | python3 -c '
+import re, sys
+match = re.search(r"text=\"" + sys.argv[1] + r"\"[^>]*?bounds=\"\[(\d+),(\d+)\]\[(\d+),(\d+)\]\"", sys.stdin.read(), re.I)
+if match:
+    a, b, c, d = map(int, match.groups())
+    print((a + c) // 2, (b + d) // 2)' "$1")
+    if [[ -n $point ]]; then
+      shot "button-$1"
+      # shellcheck disable=SC2086
+      adb shell input tap $point
+      return 0
+    fi
+    sleep 1
+  done
+  fail "没有出现按钮：$1"
+}
+installed_at() { adb shell dumpsys package "$app" | sed -n 's/.*lastUpdateTime=//p' | head -1; }
+install_log() { adb logcat -d -s MailAggregator:I | grep -qF "$1"; }
+replaced() { [[ $(installed_at) != "$first" ]]; }
+
+adb shell appops set "$app" REQUEST_INSTALL_PACKAGES allow
+adb push "$1" /data/local/tmp/test.apk >/dev/null
+adb shell chmod 644 /data/local/tmp/test.apk
+adb shell run-as "$app" cp /data/local/tmp/test.apk test.apk
+first=$(installed_at)
+adb shell am start -W -n "$app/.MainActivity"
+wait_until "界面在前台" 30 on_top
+
+broadcast --es step install
+tap_button Cancel
+wait_until "识别出用户拒绝安装" 30 install_log "install status 3 INSTALL_FAILED_ABORTED"
+[[ $(installed_at) == "$first" ]] || fail "拒绝后不应安装"
+wait_until "拒绝后回到应用" 15 on_top
+
+broadcast --es step install
+tap_button Update
+wait_until "系统已替换应用" 90 replaced
+wait_until "提示更新完成" 30 notified "MailAggregator was updated"
+tap_notification "MailAggregator was updated"
+wait_until "更新后打开界面" 30 on_top
+adb shell input keyevent HOME
+wait_until "回到桌面" 15 not_on_top
+mail send after-update
+broadcast --es step sync
+wait_until "更新后账号仍然可用" 90 notified after-update
+if adb logcat -d -s AndroidRuntime:E | grep -q FATAL; then fail "应用曾经崩溃"; fi

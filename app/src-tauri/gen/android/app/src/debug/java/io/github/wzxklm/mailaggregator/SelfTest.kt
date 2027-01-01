@@ -3,6 +3,7 @@ package io.github.wzxklm.mailaggregator
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.util.Log
 import androidx.work.Constraints
 import androidx.work.Data
 import androidx.work.NetworkType
@@ -29,6 +30,9 @@ class SelfTestReceiver : BroadcastReceiver() {
                 .build())
       }
       "realtime" -> Background.setRealtime(context, intent.getBooleanExtra("on", false))
+      // 安装放在私有目录中的 APK，与应用内更新的最后一步相同。
+      "install" ->
+          work.enqueue(OneTimeWorkRequestBuilder<InstallWorker>().build())
       "sync" ->
           work.enqueue(OneTimeWorkRequestBuilder<SyncWorker>().setConstraints(online).build())
       else -> {
@@ -51,6 +55,15 @@ class AddAccountWorker(context: Context, params: WorkerParameters) : Worker(cont
     NativeCore.prepare(applicationContext)
     DebugCore.addAccount(inputData.getString("server") ?: return Result.failure())
     return Result.success()
+  }
+}
+
+class InstallWorker(context: Context, params: WorkerParameters) : Worker(context, params) {
+  override fun doWork(): Result {
+    NativeCore.prepare(applicationContext)
+    val error = NativeCore.installUpdate(File(applicationContext.dataDir, "test.apk").path)
+    Log.i("MailAggregator", "install submitted $error")
+    return if (error.isEmpty()) Result.success() else Result.failure()
   }
 }
 

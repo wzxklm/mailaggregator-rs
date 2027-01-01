@@ -186,6 +186,8 @@ async fn start(app: AppHandle) {
     let mut events = engine.subscribe();
     #[cfg(desktop)]
     engine.set_live(true);
+    #[cfg(desktop)]
+    update::self_test(&app).await;
     loop {
         match events.recv().await {
             Ok(event) => {

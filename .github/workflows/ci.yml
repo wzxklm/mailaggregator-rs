@@ -105,6 +105,48 @@ jobs:
         if: runner.os != 'Linux'
         run: scripts/self-test.sh target/debug/mailaggregator${{ runner.os == 'Windows' && '.exe' || '' }}
 
+  # 从旧版更新到新版，各种安装方式分别测试。
+  update:
+    needs: check
+    if: needs.check.outputs.tested != 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-24.04, kind: appimage }
+          - { os: ubuntu-24.04, kind: deb }
+          - { os: windows-2025, kind: nsis }
+          - { os: macos-26, kind: app }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Linux dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev \
+            libxdo-dev libssl-dev libdbus-1-dev xdg-utils libfuse2t64 xvfb gnome-keyring dbus-x11 \
+            polkitd pkexec
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - uses: Swatinem/rust-cache@v2
+      - run: npm ci
+        working-directory: app
+      - name: Update (Linux)
+        if: runner.os == 'Linux'
+        run: xvfb-run -a scripts/with-keyring.sh scripts/update-test.sh ${{ matrix.kind }}
+      - name: Update
+        if: runner.os != 'Linux'
+        run: scripts/update-test.sh ${{ matrix.kind }}
+
   android:
     needs: check
     if: needs.check.outputs.tested != 'true'

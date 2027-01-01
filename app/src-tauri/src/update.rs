@@ -139,6 +139,40 @@ pub fn open_release_page(app: &AppHandle) {
     }
 }
 
+/// 由 `scripts/update-test.sh` 驱动：不经界面完成一次更新，把结果写入 `MA_UPDATE_TEST` 指定的文件。
+///
+/// 只存在于为测试而编译的版本中，它们的更新来自本地服务器。
+#[cfg(desktop)]
+pub async fn self_test(app: &AppHandle) {
+    let path = std::env::var_os("MA_UPDATE_TEST").filter(|_| ma_engine::UPDATE_TEST_BUILD);
+    let Some(path) = path else { return };
+    let run = async {
+        let engine = crate::core::engine(app.state::<DataDir>().0.clone()).await?;
+        let count = engine.self_check().await?;
+        match check(app).await? {
+            None => return Ok(Some(count)),
+            Some(info) if !info.installable => {
+                return Err(EngineError::UpdateLocation("not installable".into()));
+            }
+            Some(_) => {}
+        }
+        download(app).await?;
+        install(app).await?;
+        Ok(None)
+    };
+    let (line, code) = match run.await {
+        Ok(Some(count)) => {
+            let version = &app.package_info().version;
+            (format!("current {version} count={count}"), 0)
+        }
+        // 应用正在退出，由新版本给出结果。
+        Ok(None) => return,
+        Err(err) => (format!("failed {} {}", err.code(), err.describe()), 1),
+    };
+    let _ = std::fs::write(path, line);
+    app.exit(code);
+}
+
 fn not_found() -> EngineError {
     EngineError::UpdateInstall("no update has been downloaded".into())
 }
@@ -207,13 +241,15 @@ mod platform {
     }
 
     /// 安装类型由打包工具写入程序。从源码构建的程序没有标记，绝不能被安装包覆盖。
-    fn is_replaceable(app: &AppHandle) -> bool {
+    fn is_replaceable(
+        #[cfg_attr(not(target_os = "linux"), allow(unused))] app: &AppHandle,
+    ) -> bool {
         match bundle_type() {
             Some(BundleType::Nsis) => cfg!(windows),
             Some(BundleType::Deb) => Path::new(PKEXEC).exists(),
             // 更新时会在同一目录移动文件，因此目录必须可写。
-            Some(BundleType::AppImage) => app
-                .env()
+            #[cfg(target_os = "linux")]
+            Some(BundleType::AppImage) => tauri::Manager::env(app)
                 .appimage
                 .as_ref()
                 .and_then(|path| Path::new(path).parent())
