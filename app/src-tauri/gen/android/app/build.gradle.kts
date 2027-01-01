@@ -7,12 +7,12 @@ plugins {
     id("rust")
 }
 
-val tauriProperties = Properties().apply {
-    val propFile = file("tauri.properties")
-    if (propFile.exists()) {
-        propFile.inputStream().use { load(it) }
-    }
-}
+// 版本号只写在根目录的 Cargo.toml。读不到时构建失败，不能悄悄使用默认值：
+// 系统按 versionCode 判断新旧，并拒绝降级。
+val appVersion = rootProject.file("../../../../Cargo.toml").readText().let { text ->
+    Regex("""^version = "((\d+)\.(\d+)\.(\d+)[^"]*)"""", RegexOption.MULTILINE).find(text)
+        ?: throw GradleException("Cargo.toml 中没有版本号")
+}.groupValues
 
 // 发布签名。由 .github/workflows/release.yml 生成，不入库。
 val keystoreProperties = Properties().apply {
@@ -30,8 +30,9 @@ android {
         applicationId = "io.github.wzxklm.mailaggregator"
         minSdk = 24
         targetSdk = 36
-        versionCode = tauriProperties.getProperty("tauri.android.versionCode", "1").toInt()
-        versionName = tauriProperties.getProperty("tauri.android.versionName", "1.0")
+        // 与 Tauri 的换算方式相同。
+        versionCode = appVersion[2].toInt() * 1_000_000 + appVersion[3].toInt() * 1_000 + appVersion[4].toInt()
+        versionName = appVersion[1]
     }
     signingConfigs {
         if (keystoreProperties.isNotEmpty()) {
