@@ -122,7 +122,8 @@ class InstallReceiver : BroadcastReceiver() {
       NativeCore.installFinished("no confirmation screen")
       return
     }
-    open.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    // 上一次的确认窗口可能还开着。不清除时系统只会重新显示它，而它对应的会话已被放弃。
+    open.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
     if (MainActivity.isVisible) context.startActivity(open)
     else Notifier.update(context, R.string.update_confirm, open)
   }
