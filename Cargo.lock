@@ -2816,7 +2816,7 @@ checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 
 [[package]]
 name = "ma-auth"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "base64 0.22.1",
  "rand 0.9.5",
@@ -2833,7 +2833,7 @@ dependencies = [
 
 [[package]]
 name = "ma-engine"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -2864,7 +2864,7 @@ dependencies = [
 
 [[package]]
 name = "ma-mail"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "ammonia",
  "chrono",
@@ -2889,7 +2889,7 @@ dependencies = [
 
 [[package]]
 name = "ma-net"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "futures-util",
  "hickory-resolver",
@@ -2913,7 +2913,7 @@ dependencies = [
 
 [[package]]
 name = "ma-store"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "android-native-keyring-store",
  "apple-native-keyring-store",
@@ -2992,7 +2992,7 @@ dependencies = [
 
 [[package]]
 name = "mailaggregator"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "android_log-sys",
  "chrono",
